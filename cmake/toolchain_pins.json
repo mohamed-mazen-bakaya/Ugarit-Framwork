@@ -43,15 +43,31 @@
     }
   },
   "linux_oci": {
+    "linux-clang-floor": {
+      "image": "docker.io/library/debian:trixie",
+      "compiler": "Clang 18.1.8 / 19.1.7",
+      "openssl": "3.5.10",
+      "image_digest": "sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
+    },
+    "linux-gcc-floor": {
+      "image": "docker.io/library/debian:trixie",
+      "compiler": "GCC 14.2.0",
+      "openssl": "3.5.10",
+      "image_digest": "sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
+    }
+  },
+  "linux_oci_planned": {
     "linux-clang-23": {
       "compiler": "Clang 23.1.6",
       "openssl": "3.5",
-      "image_digest": null
+      "image_digest": null,
+      "note": "Pending upstream Linux OCI image; Windows MSYS2 CLANG64 already verifies Clang 23.1.6"
     },
     "linux-gcc-16": {
       "compiler": "GCC 16.2.0",
       "openssl": "3.5",
-      "image_digest": null
+      "image_digest": null,
+      "note": "Pending upstream Linux OCI image; Windows MSYS2 UCRT64 already verifies GCC 16.2.0"
     }
   }
 }

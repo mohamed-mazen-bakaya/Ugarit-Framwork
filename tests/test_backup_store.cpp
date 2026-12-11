@@ -583,6 +583,79 @@ void test_restore_crash_sweep_atomic_replace() {
     }
 }
 
+void test_fresh_restore_interrupted_after_manifest_recovers_with_unloaded_ks() {
+    std::cout << "[C5] test_fresh_restore_interrupted_after_manifest_recovers_with_unloaded_ks\n";
+    PassphraseKeyProvider kek("Restore-Fresh-Interrupted!", UGARIT_PBKDF2_MIN_ITERATIONS);
+
+    auto setup_fresh_src_and_bkp = [&](FaultFileSystem &fs, const std::string &src, const std::string &bkp) {
+        UGARIT_CHECK(fs.create_directories(src).ok());
+        LocalKeyStore ks(&fs, src, KeyStoreProtection::FILE_0600);
+        ugarit_uuid_t uuid{};
+        UGARIT_CHECK(ugarit_crypto_random_bytes(uuid.bytes, 16) == UGARIT_OK);
+        UGARIT_CHECK(WalEngine::init_fresh(&fs, &ks, src, uuid).ok());
+        WalEngine wal;
+        UGARIT_CHECK(wal.open(&fs, &ks, src).ok());
+        for (int i = 0; i < 3; ++i) {
+            std::uint64_t lsn = 0;
+            UGARIT_CHECK(wal.append_batch(
+                {{WalRecordType::PUT, static_cast<std::uint64_t>(i + 1), 0U, make_payload(static_cast<std::uint8_t>(0x80 + i), 24)}},
+                &lsn).ok());
+        }
+        UGARIT_CHECK(BackupStore::create_backup(fs, &wal, src, bkp, ks, &kek, "kek-fresh", BackupOptions{6000ULL}, nullptr).ok());
+        UGARIT_CHECK(wal.clean_shutdown().ok());
+    };
+
+    std::uint64_t replace_count = 0;
+    {
+        FaultFileSystem fs;
+        setup_fresh_src_and_bkp(fs, "/fr_src", "/fr_bkp");
+        const std::uint64_t before = fs.metrics().atomic_replace_count;
+        RestoreOptions ropts{};
+        ropts.now_epoch_s = 6010ULL;
+        ropts.keystore_protection = KeyStoreProtection::FILE_0600;
+        RestoreResult rres{};
+        UGARIT_CHECK(BackupStore::restore(fs, "/fr_bkp", "/fr_tgt", &kek, ropts, &rres).ok());
+        replace_count = fs.metrics().atomic_replace_count - before;
+        UGARIT_CHECK(replace_count > 1ULL);
+    }
+
+    int post_manifest_cases = 0;
+    for (std::uint64_t k = 1; k <= replace_count; ++k) {
+        FaultFileSystem fs;
+        setup_fresh_src_and_bkp(fs, "/fr_src", "/fr_bkp");
+        fs.inject_fault(FaultOp::ATOMIC_REPLACE, k, UGARIT_ERR_IO, true);
+
+        RestoreOptions ropts{};
+        ropts.now_epoch_s = 6010ULL;
+        ropts.keystore_protection = KeyStoreProtection::FILE_0600;
+        RestoreResult rres{};
+        Status st = BackupStore::restore(fs, "/fr_bkp", "/fr_tgt", &kek, ropts, &rres);
+        UGARIT_CHECK(!st.ok());
+
+        fs.clear_faults();
+        fs.simulate_power_loss();
+
+        bool has_manifest = false;
+        bool has_ks = false;
+        (void)fs.exists("/fr_tgt/manifest.json", &has_manifest);
+        (void)fs.exists("/fr_tgt/keystore.dat", &has_ks);
+        if (has_manifest) {
+            if (!has_ks) {
+                ++post_manifest_cases;
+            }
+            // Open with an UNLOADED LocalKeyStore (exact Database::open pattern).
+            LocalKeyStore unloaded_ks(&fs, "/fr_tgt", KeyStoreProtection::FILE_0600);
+            WalEngine wal;
+            WalRecoveryResult wrec{};
+            Status ost = wal.open(&fs, &unloaded_ks, "/fr_tgt", WalConfig{}, &wrec);
+            UGARIT_CHECK(ost.ok());
+            UGARIT_CHECK(wrec.records.size() == 3U);
+            UGARIT_CHECK(wal.clean_shutdown().ok());
+        }
+    }
+    UGARIT_CHECK(post_manifest_cases >= 1);
+}
+
 } // namespace
 
 int main() {
@@ -593,6 +666,7 @@ int main() {
     test_checkpoint_and_wal_overlap_no_overwrite();
     test_tampered_backup_rejected_no_mac_laundering();
     test_restore_crash_sweep_atomic_replace();
+    test_fresh_restore_interrupted_after_manifest_recovers_with_unloaded_ks();
     std::cout << "[C5] ALL TESTS PASSED\n";
     return 0;
 }

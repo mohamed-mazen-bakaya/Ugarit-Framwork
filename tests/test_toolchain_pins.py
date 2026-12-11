@@ -51,7 +51,7 @@ def main() -> int:
             )
 
     linux_oci = data.get("linux_oci", {})
-    for preset in ("linux-clang-23", "linux-gcc-16"):
+    for preset in ("linux-clang-floor", "linux-gcc-floor"):
         if preset not in linux_oci:
             errors.append(f"Missing linux_oci entry: {preset}")
             continue
@@ -59,6 +59,15 @@ def main() -> int:
             f"linux_oci.{preset}.image_digest",
             linux_oci[preset].get("image_digest"),
             args.strict,
+            errors,
+        )
+
+    linux_oci_planned = data.get("linux_oci_planned", {})
+    for preset, entry in linux_oci_planned.items():
+        validate_hash_value(
+            f"linux_oci_planned.{preset}.image_digest",
+            entry.get("image_digest"),
+            False,
             errors,
         )
 

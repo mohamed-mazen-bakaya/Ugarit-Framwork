@@ -437,7 +437,7 @@ Status WalEngine::recover_streaming(
             Status dst = fs->sync_dir(data_dir);
             if (!dst.ok()) return dst;
         }
-        if (promoted_ks) {
+        if (promoted_ks || !ks->is_loaded()) {
             st = ks->load();
             if (!st.ok()) return st;
         }

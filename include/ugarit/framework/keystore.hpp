@@ -196,6 +196,8 @@ public:
 
     [[nodiscard]] Status load();
 
+    [[nodiscard]] bool is_loaded() const noexcept { return loaded_; }
+
     [[nodiscard]] Status verify_wal_key_ring(
         const ugarit_uuid_t &db_uuid,
         std::uint64_t generation_id,

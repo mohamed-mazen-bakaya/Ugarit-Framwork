@@ -40,7 +40,7 @@ option(UGARIT_ENABLE_ASAN "Enable AddressSanitizer + UndefinedBehaviorSanitizer 
 option(UGARIT_ENABLE_TSAN "Enable ThreadSanitizer (Linux/Clang; mutually exclusive with ASan)" OFF)
 option(UGARIT_REQUIRE_OPENSSL4 "Require OpenSSL >= 4.0 at configure time (for linux-clang-openssl4)" OFF)
 option(UGARIT_ENABLE_PKCS11 "Enable PKCS#11 KEK wrap/unwrap support" OFF)
-option(UGARIT_STRICT_TOOLCHAIN_PINS "Fail Gate C1 pin check if any OCI digest or MSYS2 hash is missing" OFF)
+option(UGARIT_STRICT_TOOLCHAIN_PINS "Fail Gate C1 pin check if any OCI digest or MSYS2 hash is missing" ON)
 option(UGARIT_BUILD_TESTS "Build and register Gate C1 conformance tests" ON)
 option(UGARIT_BUILD_FUZZERS "Build libFuzzer targets (requires Clang on Linux)" OFF)
 

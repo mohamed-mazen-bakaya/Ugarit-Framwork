@@ -1,0 +1,117 @@
+name: Ugarit-Framwork CI
+
+on:
+  push:
+    branches: [main, dev/**]
+  pull_request:
+    branches: [main, dev/**]
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+jobs:
+  linux-matrix:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-clang-debug
+            cc: clang-18
+            cxx: clang++-18
+          - preset: linux-gcc-debug
+            cc: gcc-14
+            cxx: g++-14
+          - preset: linux-lite-debug
+            cc: gcc-14
+            cxx: g++-14
+          - preset: linux-clang-release
+            cc: clang-18
+            cxx: clang++-18
+          - preset: linux-clang-asan
+            cc: clang-18
+            cxx: clang++-18
+          - preset: linux-clang-tsan
+            cc: clang-18
+            cxx: clang++-18
+          - preset: linux-clang-pkcs11
+            cc: clang-18
+            cxx: clang++-18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain & dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-18 libclang-rt-18-dev gcc-14 g++-14 libssl-dev python3-cffi softhsm2
+      - name: Configure, Build & Test
+        run: |
+          cmake --preset "${{ matrix.preset }}" -DCMAKE_C_COMPILER="${{ matrix.cc }}" -DCMAKE_CXX_COMPILER="${{ matrix.cxx }}"
+          cmake --build --preset "${{ matrix.preset }}"
+          ctest --preset "${{ matrix.preset }}" --output-on-failure
+
+  linux-fuzzer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang & libFuzzer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-18 libclang-rt-18-dev libssl-dev python3-cffi
+      - name: Build fuzzers
+        run: |
+          cmake --preset linux-clang-fuzzer -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --build --preset linux-clang-fuzzer
+      - name: Run libFuzzer targets
+        run: |
+          MAX_TIME=30
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MAX_TIME=3600
+          fi
+          for target in wire_frame manifest_backup scram_gateway wal_recovery; do
+            ./build/linux-clang-fuzzer/fuzz_${target} "fuzz/corpus/${target}" -dict=fuzz/ugarit.dict -max_total_time=${MAX_TIME}
+          done
+
+  linux-static-analysis-and-sbom:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install static analyzers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang clang-tidy cppcheck libssl-dev python3
+      - name: Run Clang Static Analyzer, clang-tidy & cppcheck
+        run: python3 scripts/run_static_analysis.py --require-all-tools
+      - name: Verify SPDX-2.3 & CycloneDX-1.5 SBOM hashes & licenses
+        run: python3 scripts/generate_sbom.py --verify
+
+  windows-matrix:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: windows-clang-debug
+            msystem: CLANG64
+            pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
+          - preset: windows-clang-lite-debug
+            msystem: CLANG64
+            pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
+          - preset: windows-clang-release
+            msystem: CLANG64
+            pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
+          - preset: windows-gcc-debug
+            msystem: UCRT64
+            pkgs: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-python-cffi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: ${{ matrix.pkgs }}
+      - name: Configure, Build & Test
+        shell: msys2 {0}
+        run: |
+          cmake --preset "${{ matrix.preset }}"
+          cmake --build --preset "${{ matrix.preset }}"
+          ctest --preset "${{ matrix.preset }}" --output-on-failure

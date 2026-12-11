@@ -1,0 +1,15 @@
+# Build outputs and IDE caches
+build/
+.cache/
+.vs/
+*.pyc
+__pycache__/
+
+# Generated documentation and reference binaries (never commit to source repo)
+pdf/
+archived-PDF/
+releases-zips/
+*.pdf
+*.zip
+*.docx
+~*

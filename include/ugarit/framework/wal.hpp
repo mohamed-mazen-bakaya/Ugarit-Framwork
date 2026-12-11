@@ -1,0 +1,163 @@
+#ifndef UGARIT_FRAMEWORK_WAL_HPP
+#define UGARIT_FRAMEWORK_WAL_HPP
+
+#include "ugarit/framework/filesystem.hpp"
+#include "ugarit/framework/keystore.hpp"
+#include "ugarit/framework/manifest.hpp"
+#include "ugarit/framework/status.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct ugarit_sha256_ctx;
+
+namespace ugarit::framework {
+
+enum class DurabilityMode {
+    STRICT_ATTESTED = 0,
+    RELAXED_SINGLE_FSYNC = 1
+};
+
+enum class WalRecordType : std::uint16_t {
+    BEGIN = 1,
+    PUT = 2,
+    DELETE_KEY = 3,
+    COMMIT = 4,
+    ABORT = 5,
+    DDL = 6,
+    CHECKPOINT_MARKER = 7
+};
+
+inline constexpr std::uint32_t WAL_BATCH_FLAG_ATTESTATION = 1U << 0U;
+
+struct WalConfig {
+    DurabilityMode durability_mode = DurabilityMode::STRICT_ATTESTED;
+    std::uint64_t wal_segment_size_bytes = 64ULL * 1024ULL * 1024ULL;
+    std::uint32_t max_record_bytes = UGARIT_MAX_RECORD_BYTES;
+    std::uint32_t max_group_commit_batch_bytes = UGARIT_MAX_GROUP_COMMIT_BATCH_BYTES;
+    std::uint32_t idle_attestation_timeout_ms = 2000U;
+    std::uint64_t max_total_wal_bytes = 32ULL * 1024ULL * 1024ULL * 1024ULL;
+    bool is_standby = false;
+};
+
+struct WalRecordInput {
+    WalRecordType type = WalRecordType::PUT;
+    std::uint64_t tx_id = 0;
+    std::uint32_t flags = 0;
+    std::vector<std::uint8_t> body;
+};
+
+struct WalRecord {
+    std::uint64_t lsn = 0;
+    WalRecordType type = WalRecordType::PUT;
+    std::uint64_t tx_id = 0;
+    std::uint32_t flags = 0;
+    std::vector<std::uint8_t> body;
+};
+
+struct WalRecoveryResult {
+    Manifest manifest{};
+    std::vector<WalRecord> records;
+    std::uint64_t last_replayed_lsn = 0;
+    std::uint64_t max_durable_lsn = 0;
+    std::uint64_t next_slot_seq = 0;
+    std::uint64_t active_seg_num = 1;
+    std::uint64_t truncated_bytes = 0;
+    std::uint64_t total_wal_bytes = 0;
+};
+
+class WalEngine {
+public:
+    WalEngine() = default;
+    ~WalEngine();
+
+    WalEngine(const WalEngine &) = delete;
+    WalEngine &operator=(const WalEngine &) = delete;
+
+    [[nodiscard]] static std::string format_segment_filename(
+        std::uint64_t generation_id,
+        std::uint64_t seg_num);
+
+    [[nodiscard]] static Status init_fresh(
+        FileSystem *fs,
+        LocalKeyStore *ks,
+        const std::string &data_dir,
+        const ugarit_uuid_t &db_uuid,
+        const WalConfig &cfg = {});
+
+    [[nodiscard]] static Status recover_streaming(
+        FileSystem *fs,
+        LocalKeyStore *ks,
+        const std::string &data_dir,
+        const WalConfig &cfg,
+        const std::function<Status(WalRecord &&)> &on_record,
+        WalRecoveryResult *out_result);
+
+    [[nodiscard]] static Status recover(
+        FileSystem *fs,
+        LocalKeyStore *ks,
+        const std::string &data_dir,
+        const WalConfig &cfg,
+        WalRecoveryResult *out_result);
+
+    [[nodiscard]] Status open(
+        FileSystem *fs,
+        LocalKeyStore *ks,
+        const std::string &data_dir,
+        const WalConfig &cfg = {},
+        WalRecoveryResult *out_recovery = nullptr);
+
+    [[nodiscard]] Status append_batch(
+        const std::vector<WalRecordInput> &records,
+        std::uint64_t *out_last_lsn = nullptr);
+
+    [[nodiscard]] Status write_attestation_batch();
+    [[nodiscard]] Status rotate_active_key(std::uint32_t *out_new_key_id = nullptr);
+    [[nodiscard]] Status seal_active_segment();
+    [[nodiscard]] Status record_checkpoint(
+        std::uint64_t checkpoint_lsn,
+        const std::string &checkpoint_sha256 = {});
+    [[nodiscard]] Status clean_shutdown();
+
+    [[nodiscard]] bool is_open() const;
+    [[nodiscard]] bool is_poisoned() const;
+    [[nodiscard]] std::uint64_t last_lsn() const;
+    [[nodiscard]] Manifest manifest() const;
+
+private:
+    [[nodiscard]] Status write_watermark_slot_locked(std::uint64_t acked_lsn);
+    [[nodiscard]] Status open_or_create_segment_locked(
+        std::uint64_t seg_num,
+        std::uint64_t base_lsn,
+        bool create_new);
+    [[nodiscard]] Status write_attestation_batch_locked();
+    [[nodiscard]] Status seal_active_segment_locked();
+    void reset_seg_sha_locked();
+
+    mutable std::mutex mu_;
+    FileSystem *fs_ = nullptr;
+    LocalKeyStore *ks_ = nullptr;
+    std::string data_dir_;
+    WalConfig cfg_{};
+    Manifest manifest_{};
+    std::unique_ptr<DirLock> dir_lock_;
+    std::unique_ptr<FileHandle> seg_handle_;
+    std::unique_ptr<FileHandle> slot_handles_[2];
+    struct ugarit_sha256_ctx *seg_sha_ctx_ = nullptr;
+    std::uint64_t active_seg_num_ = 1;
+    std::uint64_t active_seg_base_lsn_ = 1;
+    std::uint64_t active_seg_size_ = 0;
+    std::uint64_t total_wal_bytes_ = 0;
+    std::uint64_t last_lsn_ = 0;
+    std::uint64_t next_slot_seq_ = 2;
+    bool open_ = false;
+    bool poisoned_ = false;
+};
+
+} // namespace ugarit::framework
+
+#endif // UGARIT_FRAMEWORK_WAL_HPP

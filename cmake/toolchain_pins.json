@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "gate": "C1",
+  "policy": "Mechanical Gate C1 CI check fails under --strict if any required Linux OCI image digest or MSYS2 .pkg.tar.zst SHA-256 hash is missing or null.",
+  "windows_msys2": {
+    "windows-clang-23": {
+      "subsystem": "CLANG64",
+      "compiler": "Clang 23.1.6",
+      "openssl": "4.1.1",
+      "packages": [
+        {
+          "name": "mingw-w64-clang-x86_64-clang",
+          "version": "23.1.6-3",
+          "pkg_sha256": "sha256:91a5bb5327fde04762f8185313359c3091a77ece48f6667cc99797cb312dad71",
+          "pkg_file": "mingw-w64-clang-x86_64-clang-23.1.6-3-any.pkg.tar.zst"
+        },
+        {
+          "name": "mingw-w64-clang-x86_64-openssl",
+          "version": "4.1.1-2",
+          "pkg_sha256": "sha256:fda337a4615730068922776c5cddd27d4adf2ccea36083bb631b4927b138b31b",
+          "pkg_file": "mingw-w64-clang-x86_64-openssl-4.1.1-2-any.pkg.tar.zst"
+        }
+      ]
+    },
+    "windows-gcc-16": {
+      "subsystem": "UCRT64",
+      "compiler": "GCC 16.2.0",
+      "openssl": "4.1.1",
+      "packages": [
+        {
+          "name": "mingw-w64-ucrt-x86_64-gcc",
+          "version": "16.2.0-7",
+          "pkg_sha256": "sha256:c7c5ac5a7413e9a3b5afa367288568058dcecce8fdd690059c5bbfa07def01b9",
+          "pkg_file": "mingw-w64-ucrt-x86_64-gcc-16.2.0-7-any.pkg.tar.zst"
+        },
+        {
+          "name": "mingw-w64-ucrt-x86_64-openssl",
+          "version": "4.1.1-2",
+          "pkg_sha256": "sha256:13573870b96706a91d1670f641aaf9828d471105a272f14ef01eba9c9d66dfaf",
+          "pkg_file": "mingw-w64-ucrt-x86_64-openssl-4.1.1-2-any.pkg.tar.zst"
+        }
+      ]
+    }
+  },
+  "linux_oci": {
+    "linux-clang-23": {
+      "compiler": "Clang 23.1.6",
+      "openssl": "3.5",
+      "image_digest": null
+    },
+    "linux-gcc-16": {
+      "compiler": "GCC 16.2.0",
+      "openssl": "3.5",
+      "image_digest": null
+    }
+  }
+}

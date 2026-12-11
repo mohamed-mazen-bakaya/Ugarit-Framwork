@@ -1,0 +1,45 @@
+# Ugarit-Framwork (Clean Version 1)
+
+Core OS, cryptography, WAL/recovery, BackupStore, MVCC, and TLS 1.3 kernel for Ugarit.
+
+## Standards & ABI Boundary
+- **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..13`.
+- **Internal C (`src/c/*.c`)**: ISO C23 (`-std=c23`, probed via `check_c_source_compiles` for `__STDC_VERSION__ >= 202000L`, single-argument `static_assert`, `bool`, and `nullptr` so both GCC 14.2+ and Clang 18.1+ are supported).
+- **Internal C++ (`include/ugarit/framework/*.hpp`, `src/cpp/*.cpp`)**: ISO C++20 (`-std=c++20`), including `StatusDetail` in `status.hpp`.
+
+## Gate C1 Quick Start
+
+### Windows (MSYS2 CLANG64 & UCRT64)
+```sh
+# Windows MSYS2 CLANG64 (Clang 23.1.6 + LLD + libc++)
+cmake --preset windows-clang-debug
+cmake --build --preset windows-clang-debug
+ctest --preset windows-clang-debug --output-on-failure
+
+# Windows MSYS2 UCRT64 (GCC 16.2.0)
+cmake --preset windows-gcc-debug
+cmake --build --preset windows-gcc-debug
+ctest --preset windows-gcc-debug --output-on-failure
+```
+
+### Linux (Debian 13 / Ubuntu 24.04)
+Prerequisites:
+- CMake >= 3.24 and Ninja
+- Clang >= 18.1 or GCC >= 14.2 (on Ubuntu 24.04, pass `-DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14` since default `gcc` is 13)
+- Python 3 with `cffi` (`python3-cffi` or `pip install cffi`)
+- `libclang-rt-dev` (required to link `linux-clang-asan` and `linux-clang-tsan`)
+- OpenSSL >= 4.0 (for `linux-clang-openssl4`) and SoftHSM2 `libsofthsm2.so` (for `linux-clang-pkcs11`)
+
+```sh
+# Standard Linux presets
+for p in linux-clang-debug linux-gcc-debug linux-lite-debug linux-clang-release \
+         linux-clang-asan linux-clang-tsan; do
+  cmake --preset "$p"
+  cmake --build --preset "$p"
+  ctest --preset "$p" --output-on-failure
+done
+
+# Optional OpenSSL 4.x and SoftHSM2 PKCS#11 presets
+cmake --preset linux-clang-openssl4 && cmake --build --preset linux-clang-openssl4 && ctest --preset linux-clang-openssl4 --output-on-failure
+cmake --preset linux-clang-pkcs11   && cmake --build --preset linux-clang-pkcs11   && ctest --preset linux-clang-pkcs11   --output-on-failure
+```

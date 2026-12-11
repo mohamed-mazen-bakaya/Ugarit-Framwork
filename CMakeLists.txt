@@ -1,0 +1,407 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(UgaritFramwork VERSION 1.0.0 LANGUAGES C CXX)
+
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
+    message(FATAL_ERROR
+        "Ugarit-Framwork requires GCC >= 14.2 for C23 internals (found ${CMAKE_C_COMPILER_VERSION}). "
+        "On Ubuntu 24.04, configure with -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14.")
+endif()
+if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "18.1")
+    message(FATAL_ERROR
+        "Ugarit-Framwork requires Clang >= 18.1 (found ${CMAKE_C_COMPILER_VERSION}).")
+endif()
+
+include(CheckCSourceCompiles)
+set(_UGARIT_SAVED_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+set(CMAKE_REQUIRED_FLAGS "-std=c23")
+check_c_source_compiles("
+#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202000L
+#error \"C23 (-std=c23) macro floor not met\"
+#endif
+static_assert(1);
+int main(void) {
+    bool ok = true;
+    const void *p = nullptr;
+    return (ok && p == nullptr) ? 0 : 1;
+}
+" UGARIT_HAVE_C23_FEATURES)
+set(CMAKE_REQUIRED_FLAGS "${_UGARIT_SAVED_REQUIRED_FLAGS}")
+if(NOT UGARIT_HAVE_C23_FEATURES)
+    message(FATAL_ERROR
+        "Compiler ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} failed the C23 feature probe "
+        "(requires __STDC_VERSION__ >= 202000L, single-arg static_assert, bool, nullptr under -std=c23).")
+endif()
+
+option(UGARIT_WERROR "Treat compiler warnings as errors (ON in dev/CI presets, OFF for packagers)" OFF)
+set(UGARIT_EDITION "Enterprise" CACHE STRING "Ugarit edition: Enterprise or Lite")
+set_property(CACHE UGARIT_EDITION PROPERTY STRINGS "Enterprise" "Lite")
+option(UGARIT_ENABLE_ASAN "Enable AddressSanitizer + UndefinedBehaviorSanitizer (Linux/Clang)" OFF)
+option(UGARIT_ENABLE_TSAN "Enable ThreadSanitizer (Linux/Clang; mutually exclusive with ASan)" OFF)
+option(UGARIT_REQUIRE_OPENSSL4 "Require OpenSSL >= 4.0 at configure time (for linux-clang-openssl4)" OFF)
+option(UGARIT_ENABLE_PKCS11 "Enable PKCS#11 KEK wrap/unwrap support" OFF)
+option(UGARIT_STRICT_TOOLCHAIN_PINS "Fail Gate C1 pin check if any OCI digest or MSYS2 hash is missing" OFF)
+option(UGARIT_BUILD_TESTS "Build and register Gate C1 conformance tests" ON)
+option(UGARIT_BUILD_FUZZERS "Build libFuzzer targets (requires Clang on Linux)" OFF)
+
+if(UGARIT_ENABLE_ASAN AND UGARIT_ENABLE_TSAN)
+    message(FATAL_ERROR "UGARIT_ENABLE_ASAN and UGARIT_ENABLE_TSAN cannot be enabled together")
+endif()
+
+if(NOT UGARIT_EDITION STREQUAL "Enterprise" AND NOT UGARIT_EDITION STREQUAL "Lite")
+    message(FATAL_ERROR "UGARIT_EDITION must be 'Enterprise' or 'Lite', got '${UGARIT_EDITION}'")
+endif()
+
+set(UGARIT_COMMON_WARNING_FLAGS -Wall -Wextra -Wpedantic)
+if(UGARIT_WERROR)
+    list(APPEND UGARIT_COMMON_WARNING_FLAGS -Werror)
+endif()
+
+set(UGARIT_SANITIZER_FLAGS "")
+if(UGARIT_ENABLE_ASAN)
+    set(UGARIT_SANITIZER_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+elseif(UGARIT_ENABLE_TSAN)
+    set(UGARIT_SANITIZER_FLAGS -fsanitize=thread -fno-omit-frame-pointer)
+endif()
+
+if(UGARIT_REQUIRE_OPENSSL4)
+    find_package(OpenSSL 4.0 REQUIRED)
+else()
+    find_package(OpenSSL 3.0 REQUIRED)
+endif()
+
+add_library(ugarit_framework STATIC
+    src/c/abi_core.c
+    src/c/platform_io.c
+    src/c/crypto_openssl.c
+    src/c/wire_frame.c
+    src/cpp/status.cpp
+    src/cpp/host_filesystem.cpp
+    src/cpp/fault_filesystem.cpp
+    src/cpp/keystore.cpp
+    src/cpp/keystore_pkcs11.cpp
+    src/cpp/manifest.cpp
+    src/cpp/wal.cpp
+    src/cpp/checkpoint.cpp
+    src/cpp/backup_store.cpp
+    src/cpp/mvcc.cpp
+    src/cpp/catalog.cpp
+    src/cpp/auth.cpp
+)
+
+target_include_directories(ugarit_framework
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+)
+
+set_target_properties(ugarit_framework PROPERTIES
+    C_STANDARD 23
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+
+if(UGARIT_EDITION STREQUAL "Lite")
+    target_compile_definitions(ugarit_framework PUBLIC UGARIT_EDITION_LITE=1)
+else()
+    target_compile_definitions(ugarit_framework PUBLIC UGARIT_EDITION_ENTERPRISE=1)
+endif()
+
+if(UGARIT_REQUIRE_OPENSSL4)
+    target_compile_definitions(ugarit_framework PRIVATE UGARIT_HAS_OPENSSL4=1)
+endif()
+
+target_link_libraries(ugarit_framework PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+if(WIN32)
+    target_link_libraries(ugarit_framework PRIVATE crypt32)
+elseif(UNIX)
+    target_link_libraries(ugarit_framework PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+if(UGARIT_ENABLE_PKCS11)
+    target_compile_definitions(ugarit_framework PRIVATE UGARIT_HAS_PKCS11=1)
+    if(NOT WIN32)
+        find_library(UGARIT_SOFTHSM2_LIB NAMES softhsm2 PATH_SUFFIXES softhsm)
+        if(NOT UGARIT_SOFTHSM2_LIB)
+            message(FATAL_ERROR
+                "UGARIT_ENABLE_PKCS11=ON on Linux requires SoftHSM2 (libsofthsm2.so) for linux-clang-pkcs11 CI.")
+        endif()
+    endif()
+endif()
+
+target_compile_options(ugarit_framework PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+if(UGARIT_SANITIZER_FLAGS)
+    target_link_options(ugarit_framework PUBLIC ${UGARIT_SANITIZER_FLAGS})
+endif()
+
+if(UGARIT_BUILD_TESTS)
+    include(CTest)
+
+    add_executable(c1_abi_c17_test tests/test_abi_c17.c)
+    set_target_properties(c1_abi_c17_test PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_link_libraries(c1_abi_c17_test PRIVATE ugarit_framework)
+    target_compile_options(c1_abi_c17_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c1_abi_c17_test COMMAND c1_abi_c17_test)
+
+    add_executable(c1_c23_internal_test tests/test_c23_internal.c)
+    set_target_properties(c1_c23_internal_test PROPERTIES
+        C_STANDARD 23
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_link_libraries(c1_c23_internal_test PRIVATE ugarit_framework)
+    target_compile_options(c1_c23_internal_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c1_c23_internal_test COMMAND c1_c23_internal_test)
+
+    add_executable(c1_status_cpp20_test tests/test_status_cpp20.cpp)
+    set_target_properties(c1_status_cpp20_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c1_status_cpp20_test PRIVATE ugarit_framework)
+    target_compile_options(c1_status_cpp20_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c1_status_cpp20_test COMMAND c1_status_cpp20_test)
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} -c "import cffi"
+        RESULT_VARIABLE _UGARIT_CFFI_RC
+        OUTPUT_QUIET
+        ERROR_QUIET
+    )
+    if(NOT _UGARIT_CFFI_RC EQUAL 0)
+        message(FATAL_ERROR
+            "Python3 'cffi' package is required for c1_cffi_abi_gate (install python3-cffi or pip install cffi).")
+    endif()
+
+    add_test(
+        NAME c1_cffi_abi_gate
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cffi_abi.py
+            --compiler ${CMAKE_C_COMPILER}
+            --header ${CMAKE_CURRENT_SOURCE_DIR}/include/ugarit/framework/ugarit_abi.h
+    )
+
+    set(_PIN_MODE_ARGS "")
+    if(UGARIT_STRICT_TOOLCHAIN_PINS)
+        list(APPEND _PIN_MODE_ARGS --strict)
+    endif()
+    add_test(
+        NAME c1_toolchain_pins_check
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_toolchain_pins.py
+            --pins ${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain_pins.json
+            ${_PIN_MODE_ARGS}
+    )
+
+    add_executable(c2_lock_helper tests/c2_lock_helper.cpp)
+    set_target_properties(c2_lock_helper PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c2_lock_helper PRIVATE ugarit_framework)
+    target_compile_options(c2_lock_helper PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+
+    add_executable(c2_platform_io_test tests/test_platform_io.cpp)
+    set_target_properties(c2_platform_io_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c2_platform_io_test PRIVATE ugarit_framework)
+    target_compile_options(c2_platform_io_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c2_platform_io_test COMMAND c2_platform_io_test $<TARGET_FILE:c2_lock_helper>)
+
+    add_executable(c2_fault_fs_test tests/test_fault_filesystem.cpp)
+    set_target_properties(c2_fault_fs_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c2_fault_fs_test PRIVATE ugarit_framework)
+    target_compile_options(c2_fault_fs_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c2_fault_fs_test COMMAND c2_fault_fs_test)
+
+    add_executable(c3_crypto_kat_test tests/test_crypto_kat.cpp)
+    set_target_properties(c3_crypto_kat_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c3_crypto_kat_test PRIVATE ugarit_framework OpenSSL::Crypto)
+    target_compile_options(c3_crypto_kat_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c3_crypto_kat_test COMMAND c3_crypto_kat_test)
+
+    add_executable(c3_keystore_test tests/test_keystore.cpp)
+    set_target_properties(c3_keystore_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c3_keystore_test PRIVATE ugarit_framework)
+    target_compile_options(c3_keystore_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c3_keystore_test COMMAND c3_keystore_test)
+
+    add_library(c3_mock_pkcs11_module SHARED tests/mock_pkcs11_module.c)
+    set_target_properties(c3_mock_pkcs11_module PROPERTIES
+        C_STANDARD 23
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_include_directories(c3_mock_pkcs11_module PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_options(c3_mock_pkcs11_module PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+
+    add_executable(c3_pkcs11_test tests/test_pkcs11.cpp)
+    set_target_properties(c3_pkcs11_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c3_pkcs11_test PRIVATE ugarit_framework)
+    target_compile_options(c3_pkcs11_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c3_pkcs11_test COMMAND c3_pkcs11_test $<TARGET_FILE:c3_mock_pkcs11_module>)
+
+    add_executable(c3_crypto_cli tests/c3_crypto_cli.cpp)
+    set_target_properties(c3_crypto_cli PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c3_crypto_cli PRIVATE ugarit_framework)
+    target_compile_options(c3_crypto_cli PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(
+        NAME c3_crypto_diff_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_crypto_diff.py
+            --cli $<TARGET_FILE:c3_crypto_cli>
+    )
+
+    add_executable(c4_wal_crash_matrix_test tests/test_wal_crash_matrix.cpp)
+    set_target_properties(c4_wal_crash_matrix_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c4_wal_crash_matrix_test PRIVATE ugarit_framework)
+    target_compile_options(c4_wal_crash_matrix_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c4_wal_crash_matrix_test COMMAND c4_wal_crash_matrix_test)
+
+    add_executable(c4_wal_benchmark_test tests/test_wal_benchmark.cpp)
+    set_target_properties(c4_wal_benchmark_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c4_wal_benchmark_test PRIVATE ugarit_framework)
+    target_compile_options(c4_wal_benchmark_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c4_wal_benchmark_test COMMAND c4_wal_benchmark_test)
+
+    add_executable(c4_sigkill_helper tests/c4_sigkill_helper.cpp)
+    set_target_properties(c4_sigkill_helper PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c4_sigkill_helper PRIVATE ugarit_framework)
+    target_compile_options(c4_sigkill_helper PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+
+    add_executable(c4_wal_sigkill_test tests/test_wal_sigkill.cpp)
+    set_target_properties(c4_wal_sigkill_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c4_wal_sigkill_test PRIVATE ugarit_framework)
+    target_compile_options(c4_wal_sigkill_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c4_wal_sigkill_test COMMAND c4_wal_sigkill_test $<TARGET_FILE:c4_sigkill_helper>)
+
+    add_executable(c5_backup_store_test tests/test_backup_store.cpp)
+    set_target_properties(c5_backup_store_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c5_backup_store_test PRIVATE ugarit_framework)
+    target_compile_options(c5_backup_store_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c5_backup_store_test COMMAND c5_backup_store_test)
+
+    add_executable(c6_mvcc_catalog_test tests/test_mvcc_catalog.cpp)
+    set_target_properties(c6_mvcc_catalog_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c6_mvcc_catalog_test PRIVATE ugarit_framework)
+    target_compile_options(c6_mvcc_catalog_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c6_mvcc_catalog_test COMMAND c6_mvcc_catalog_test)
+
+    add_executable(c7_tls_scram_wire_test tests/test_tls_scram_wire.cpp)
+    set_target_properties(c7_tls_scram_wire_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c7_tls_scram_wire_test PRIVATE ugarit_framework OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_options(c7_tls_scram_wire_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c7_tls_scram_wire_test COMMAND c7_tls_scram_wire_test)
+
+    add_executable(c8_fuzz_corpus_replay_test
+        fuzz/corpus_replay_main.cpp
+        fuzz/fuzz_wire_frame.cpp
+        fuzz/fuzz_manifest_backup.cpp
+        fuzz/fuzz_scram_gateway.cpp
+        fuzz/fuzz_wal_recovery.cpp
+    )
+    set_target_properties(c8_fuzz_corpus_replay_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c8_fuzz_corpus_replay_test PRIVATE ugarit_framework)
+    target_compile_options(c8_fuzz_corpus_replay_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(
+        NAME c8_fuzz_corpus_replay_test
+        COMMAND c8_fuzz_corpus_replay_test ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus
+    )
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(
+        NAME c8_sbom_gate_test
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_sbom.py --verify
+    )
+endif()
+
+if(UGARIT_BUILD_FUZZERS)
+    foreach(_fuzzer_target IN ITEMS
+        fuzz_wire_frame
+        fuzz_manifest_backup
+        fuzz_scram_gateway
+        fuzz_wal_recovery
+    )
+        add_executable(${_fuzzer_target} fuzz/${_fuzzer_target}.cpp)
+        set_target_properties(${_fuzzer_target} PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF
+        )
+        target_compile_definitions(${_fuzzer_target} PRIVATE UGARIT_LIBFUZZER_MAIN=1)
+        target_link_libraries(${_fuzzer_target} PRIVATE ugarit_framework)
+        target_compile_options(${_fuzzer_target} PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+        target_link_options(${_fuzzer_target} PRIVATE -fsanitize=fuzzer,address,undefined)
+    endforeach()
+endif()
+
+install(TARGETS ugarit_framework
+    EXPORT ugarit_frameworkTargets
+    ARCHIVE DESTINATION lib
+)
+install(DIRECTORY include/ugarit DESTINATION include)

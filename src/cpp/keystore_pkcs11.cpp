@@ -4,6 +4,7 @@
 #include "ugarit/framework/pkcs11_min.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -231,7 +232,7 @@ struct Pkcs11KeyProvider::Impl {
     void *mod = nullptr;
 #endif
     CK_FUNCTION_LIST_PTR fn = nullptr;
-    bool initialized = false;
+    std::atomic<bool> initialized{false};
     ParsedPkcs11Uri parsed{};
     std::string effective_pin;
 
@@ -242,9 +243,9 @@ struct Pkcs11KeyProvider::Impl {
         if (!parsed.pin_value.empty()) {
             ugarit_crypto_cleanse(parsed.pin_value.data(), parsed.pin_value.size());
         }
-        if (fn && initialized && fn->C_Finalize) {
+        if (fn && initialized.load(std::memory_order_relaxed) && fn->C_Finalize) {
             (void)fn->C_Finalize(nullptr);
-            initialized = false;
+            initialized.store(false, std::memory_order_relaxed);
         }
 #ifdef _WIN32
         if (mod != NULL) {
@@ -259,24 +260,38 @@ struct Pkcs11KeyProvider::Impl {
 #endif
     }
 
-    Status ensure_loaded_locked() {
-        if (fn != nullptr && initialized) {
+    Status ensure_loaded() {
+        if (initialized.load(std::memory_order_acquire)) {
             return Status::Ok();
         }
-        Status pst = Pkcs11KeyProvider::parse_rfc7512_uri(uri, &parsed);
+        ParsedPkcs11Uri local_parsed{};
+        std::string local_pin;
+        auto cleanse_locals = [&]() {
+            if (!local_pin.empty()) {
+                ugarit_crypto_cleanse(local_pin.data(), local_pin.size());
+            }
+            if (!local_parsed.pin_value.empty()) {
+                ugarit_crypto_cleanse(local_parsed.pin_value.data(), local_parsed.pin_value.size());
+            }
+        };
+
+        Status pst = Pkcs11KeyProvider::parse_rfc7512_uri(uri, &local_parsed);
         if (!pst.ok()) {
+            cleanse_locals();
             return pst;
         }
-        if (!parsed.pin_source.empty()) {
-            Status pin_st = read_pin_from_source(parsed.pin_source, &effective_pin);
+        if (!local_parsed.pin_source.empty()) {
+            Status pin_st = read_pin_from_source(local_parsed.pin_source, &local_pin);
             if (!pin_st.ok()) {
+                cleanse_locals();
                 return pin_st;
             }
         } else {
-            effective_pin = parsed.pin_value;
+            local_pin = local_parsed.pin_value;
         }
 
-        if (parsed.module_path.empty()) {
+        if (local_parsed.module_path.empty()) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -284,8 +299,9 @@ struct Pkcs11KeyProvider::Impl {
         }
 
         std::error_code ec;
-        const std::filesystem::path req_canon = std::filesystem::weakly_canonical(parsed.module_path, ec);
+        const std::filesystem::path req_canon = std::filesystem::weakly_canonical(local_parsed.module_path, ec);
         if (ec) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -301,6 +317,7 @@ struct Pkcs11KeyProvider::Impl {
             }
         }
         if (matched == nullptr) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_PERMISSION_DENIED,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -320,6 +337,7 @@ struct Pkcs11KeyProvider::Impl {
             FILE_ATTRIBUTE_NORMAL,
             NULL);
         if (h == INVALID_HANDLE_VALUE) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -339,26 +357,35 @@ struct Pkcs11KeyProvider::Impl {
                     "PKCS#11 module SHA-256 mismatch against allowed_pkcs11_modules");
             }
         }
-        if (hst.ok()) {
-            mod = LoadLibraryW(wpath.c_str());
-            if (mod == NULL) {
-                hst = Status::Error(
-                    UGARIT_ERR_KEY_MISMATCH,
-                    StatusDetail::KEK_UNAVAILABLE,
-                    "LoadLibraryW failed on verified PKCS#11 module");
-            }
-        }
-        CloseHandle(h);
         if (!hst.ok()) {
+            CloseHandle(h);
+            cleanse_locals();
             return hst;
         }
+
+        std::lock_guard<std::mutex> lk(mu_);
+        if (initialized.load(std::memory_order_relaxed)) {
+            CloseHandle(h);
+            cleanse_locals();
+            return Status::Ok();
+        }
+        HMODULE local_mod = LoadLibraryW(wpath.c_str());
+        CloseHandle(h);
+        if (local_mod == NULL) {
+            cleanse_locals();
+            return Status::Error(
+                UGARIT_ERR_KEY_MISMATCH,
+                StatusDetail::KEK_UNAVAILABLE,
+                "LoadLibraryW failed on verified PKCS#11 module");
+        }
         auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(
-            reinterpret_cast<void *>(GetProcAddress(mod, "C_GetFunctionList")));
+            reinterpret_cast<void *>(GetProcAddress(local_mod, "C_GetFunctionList")));
 #else
         const std::string parent = req_canon.parent_path().string();
         struct stat p_st{};
         if (stat(parent.c_str(), &p_st) != 0 || (p_st.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
             (require_root_dir_owner && p_st.st_uid != 0)) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_PERMISSION_DENIED,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -366,6 +393,7 @@ struct Pkcs11KeyProvider::Impl {
         }
         int fd = open(req_canon.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) {
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
@@ -385,36 +413,61 @@ struct Pkcs11KeyProvider::Impl {
                     "PKCS#11 module SHA-256 mismatch against allowed_pkcs11_modules");
             }
         }
-        if (hst.ok()) {
-            // Load directly from verified open fd via /proc/self/fd/N (eliminates path-swap TOCTOU).
-            const std::string fd_path = "/proc/self/fd/" + std::to_string(fd);
-            mod = dlopen(fd_path.c_str(), RTLD_NOW | RTLD_LOCAL);
-            if (mod == nullptr) {
-                hst = Status::Error(
-                    UGARIT_ERR_KEY_MISMATCH,
-                    StatusDetail::KEK_UNAVAILABLE,
-                    "dlopen(/proc/self/fd/...) failed on verified PKCS#11 module");
-            }
-        }
-        close(fd);
         if (!hst.ok()) {
+            close(fd);
+            cleanse_locals();
             return hst;
         }
-        auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(dlsym(mod, "C_GetFunctionList"));
+
+        std::lock_guard<std::mutex> lk(mu_);
+        if (initialized.load(std::memory_order_relaxed)) {
+            close(fd);
+            cleanse_locals();
+            return Status::Ok();
+        }
+        // Load directly from verified open fd via /proc/self/fd/N (eliminates path-swap TOCTOU).
+        const std::string fd_path = "/proc/self/fd/" + std::to_string(fd);
+        void *local_mod = dlopen(fd_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        close(fd);
+        if (local_mod == nullptr) {
+            cleanse_locals();
+            return Status::Error(
+                UGARIT_ERR_KEY_MISMATCH,
+                StatusDetail::KEK_UNAVAILABLE,
+                "dlopen(/proc/self/fd/...) failed on verified PKCS#11 module");
+        }
+        auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(dlsym(local_mod, "C_GetFunctionList"));
 #endif
-        if (!get_fn_list || get_fn_list(&fn) != CKR_OK || !fn) {
+        CK_FUNCTION_LIST_PTR local_fn = nullptr;
+        if (!get_fn_list || get_fn_list(&local_fn) != CKR_OK || !local_fn) {
+#ifdef _WIN32
+            FreeLibrary(local_mod);
+#else
+            dlclose(local_mod);
+#endif
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
                 "C_GetFunctionList failed");
         }
-        if (fn->C_Initialize(nullptr) != CKR_OK) {
+        if (local_fn->C_Initialize(nullptr) != CKR_OK) {
+#ifdef _WIN32
+            FreeLibrary(local_mod);
+#else
+            dlclose(local_mod);
+#endif
+            cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
                 "PKCS#11 C_Initialize failed");
         }
-        initialized = true;
+        parsed = std::move(local_parsed);
+        effective_pin = std::move(local_pin);
+        mod = local_mod;
+        fn = local_fn;
+        initialized.store(true, std::memory_order_release);
         return Status::Ok();
     }
 
@@ -452,12 +505,14 @@ struct Pkcs11KeyProvider::Impl {
     }
 
     Status open_logged_in_session_locked(CK_SESSION_HANDLE *out_sess, CK_OBJECT_HANDLE *out_wrapping_key) {
-        Status st = ensure_loaded_locked();
-        if (!st.ok()) {
-            return st;
+        if (fn == nullptr || !initialized.load(std::memory_order_relaxed)) {
+            return Status::Error(
+                UGARIT_ERR_KEY_MISMATCH,
+                StatusDetail::KEK_UNAVAILABLE,
+                "PKCS#11 module not initialized");
         }
         CK_SLOT_ID slot_id = 0;
-        st = select_slot_locked(&slot_id);
+        Status st = select_slot_locked(&slot_id);
         if (!st.ok()) {
             return st;
         }
@@ -583,6 +638,10 @@ Status Pkcs11KeyProvider::wrap_key(
     if (!out_wrapped || plaintext.empty()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid wrap_key args");
     }
+    Status load_st = impl_->ensure_loaded();
+    if (!load_st.ok()) {
+        return load_st;
+    }
     std::lock_guard<std::mutex> lk(impl_->mu_);
 
     CK_SESSION_HANDLE sess = 0;
@@ -659,6 +718,10 @@ Status Pkcs11KeyProvider::unwrap_key(
         wrapped.begin() + 12 + static_cast<std::ptrdiff_t>(raw_len));
     const std::uint8_t *expected_mac = wrapped.data() + 12 + raw_len;
 
+    Status load_st = impl_->ensure_loaded();
+    if (!load_st.ok()) {
+        return load_st;
+    }
     std::lock_guard<std::mutex> lk(impl_->mu_);
 
     CK_SESSION_HANDLE sess = 0;

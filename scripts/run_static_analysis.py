@@ -26,8 +26,14 @@ def main() -> int:
                     help="Fail if clang-tidy or cppcheck is missing")
     args = ap.parse_args()
 
-    clang = find_compiler(["clang"], [r"C:\msys64\clang64\bin\clang.exe", "/usr/bin/clang"])
-    clangxx = find_compiler(["clang++"], [r"C:\msys64\clang64\bin\clang++.exe", "/usr/bin/clang++"])
+    clang = find_compiler(
+        ["clang", "clang-19", "clang-18"],
+        [r"C:\msys64\clang64\bin\clang.exe", "/usr/bin/clang", "/usr/bin/clang-19", "/usr/bin/clang-18"],
+    )
+    clangxx = find_compiler(
+        ["clang++", "clang++-19", "clang++-18"],
+        [r"C:\msys64\clang64\bin\clang++.exe", "/usr/bin/clang++", "/usr/bin/clang++-19", "/usr/bin/clang++-18"],
+    )
     if not clang or not clangxx:
         print("ERROR: clang / clang++ not found for Clang Static Analyzer", file=sys.stderr)
         return 1
@@ -71,6 +77,7 @@ def main() -> int:
 
     clang_tidy = shutil.which("clang-tidy")
     if clang_tidy:
+        tidy_failures = 0
         for f in cpp_files:
             cmd = [
                 clang_tidy, f, "--",
@@ -80,7 +87,9 @@ def main() -> int:
             if r.returncode != 0:
                 print(f"[CLANG-TIDY FAIL] {os.path.relpath(f, ROOT)}:\n{r.stdout}\n{r.stderr}")
                 total_findings += 1
-        print(f"[CLANG-TIDY OK] checked {len(cpp_files)} C++ files")
+                tidy_failures += 1
+        if tidy_failures == 0:
+            print(f"[CLANG-TIDY OK] checked {len(cpp_files)} C++ files")
     elif args.require_all_tools:
         print("ERROR: clang-tidy missing under --require-all-tools", file=sys.stderr)
         return 1
@@ -92,7 +101,8 @@ def main() -> int:
         c_cmd = [
             cppcheck, "--std=c23", "-D__STDC_VERSION__=202311L",
             "--max-configs=1", "--enable=warning,performance,portability",
-            "--suppress=autoVariables", "--error-exitcode=1",
+            "--suppress=autoVariables", "--suppress=normalCheckLevelMaxBranches",
+            "--suppress=toomanyconfigs", "-j4", "--error-exitcode=1",
             "-I", INCLUDE_DIR, *c_files,
         ]
         rc = subprocess.run(c_cmd, capture_output=True, text=True)
@@ -103,7 +113,8 @@ def main() -> int:
         cpp_cmd = [
             cppcheck, "--std=c++20", "--max-configs=1",
             "--enable=warning,performance,portability",
-            "--suppress=autoVariables", "--error-exitcode=1",
+            "--suppress=autoVariables", "--suppress=normalCheckLevelMaxBranches",
+            "--suppress=toomanyconfigs", "-j4", "--error-exitcode=1",
             "-I", INCLUDE_DIR, *cpp_files,
         ]
         rcpp = subprocess.run(cpp_cmd, capture_output=True, text=True)

@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-1.0.1-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-1.0.1",
+  "name": "Ugarit-Framwork-1.0.2-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-1.0.2",
   "creationInfo": {
     "created": "2026-12-11T10:30:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "1.0.1",
+      "versionInfo": "1.0.2",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",

@@ -81,7 +81,7 @@ def build_spdx(sources: list[str], deps: list[dict]) -> dict:
         {
             "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
             "name": "Ugarit-Framwork",
-            "versionInfo": "1.0.1",
+            "versionInfo": "1.0.2",
             "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
             "filesAnalyzed": True,
             "licenseConcluded": "Apache-2.0",
@@ -135,8 +135,8 @@ def build_spdx(sources: list[str], deps: list[dict]) -> dict:
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
-        "name": "Ugarit-Framwork-1.0.1-SBOM",
-        "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-1.0.1",
+        "name": "Ugarit-Framwork-1.0.2-SBOM",
+        "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-1.0.2",
         "creationInfo": {
             "created": "2026-12-11T10:30:00Z",
             "creators": ["Tool: scripts/generate_sbom.py"],
@@ -164,22 +164,22 @@ def build_cdx(sources: list[str], deps: list[dict]) -> dict:
             "type": "file",
             "bom-ref": f"file:{rel}",
             "name": rel,
-            "version": "1.0.1",
+            "version": "1.0.2",
             "hashes": [{"alg": "SHA-256", "content": sha256_lf(rel)}],
             "licenses": [{"license": {"id": "Apache-2.0"}}],
         })
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "serialNumber": "urn:uuid:7b4e1e20-6f9c-4c3b-9b85-100000000002",
+        "serialNumber": "urn:uuid:7b4e1e20-6f9c-4c3b-9b85-100000000003",
         "version": 1,
         "metadata": {
             "timestamp": "2026-12-11T10:30:00Z",
             "component": {
                 "type": "library",
-                "bom-ref": "pkg:ugarit/ugarit-framework@1.0.1",
+                "bom-ref": "pkg:ugarit/ugarit-framework@1.0.2",
                 "name": "Ugarit-Framwork",
-                "version": "1.0.1",
+                "version": "1.0.2",
                 "licenses": [{"license": {"id": "Apache-2.0"}}],
             },
         },

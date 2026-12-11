@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 1.0.1 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 1.0.2 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -43,6 +43,21 @@ option(UGARIT_ENABLE_PKCS11 "Enable PKCS#11 KEK wrap/unwrap support" OFF)
 option(UGARIT_STRICT_TOOLCHAIN_PINS "Fail Gate C1 pin check if any OCI digest or MSYS2 hash is missing" OFF)
 option(UGARIT_BUILD_TESTS "Build and register Gate C1 conformance tests" ON)
 option(UGARIT_BUILD_FUZZERS "Build libFuzzer targets (requires Clang on Linux)" OFF)
+
+# Subproject safety: when Ugarit-Framwork is consumed via add_subdirectory() (e.g. the
+# Ugarit-DBMS git submodule), its own tests, fuzzers, SBOM/tooling gates and install
+# rules stay off unless explicitly requested. A consumer's UGARIT_BUILD_TESTS=ON then
+# only enables the consumer's tests.
+if(PROJECT_IS_TOP_LEVEL)
+    set(_UGARIT_FW_TESTS_DEFAULT ${UGARIT_BUILD_TESTS})
+    set(_UGARIT_FW_FUZZERS_DEFAULT ${UGARIT_BUILD_FUZZERS})
+else()
+    set(_UGARIT_FW_TESTS_DEFAULT OFF)
+    set(_UGARIT_FW_FUZZERS_DEFAULT OFF)
+endif()
+option(UGARIT_FRAMEWORK_BUILD_TESTS "Build Ugarit-Framwork's own Gate C1-C8 tests" ${_UGARIT_FW_TESTS_DEFAULT})
+option(UGARIT_FRAMEWORK_BUILD_FUZZERS "Build Ugarit-Framwork's own libFuzzer targets" ${_UGARIT_FW_FUZZERS_DEFAULT})
+option(UGARIT_FRAMEWORK_INSTALL "Generate Ugarit-Framwork install rules" ${PROJECT_IS_TOP_LEVEL})
 
 if(UGARIT_ENABLE_ASAN AND UGARIT_ENABLE_TSAN)
     message(FATAL_ERROR "UGARIT_ENABLE_ASAN and UGARIT_ENABLE_TSAN cannot be enabled together")
@@ -88,6 +103,8 @@ add_library(ugarit_framework STATIC
     src/cpp/catalog.cpp
     src/cpp/auth.cpp
 )
+
+add_library(ugarit::framework ALIAS ugarit_framework)
 
 target_include_directories(ugarit_framework
     PUBLIC
@@ -137,7 +154,7 @@ if(UGARIT_SANITIZER_FLAGS)
     target_link_options(ugarit_framework PUBLIC ${UGARIT_SANITIZER_FLAGS})
 endif()
 
-if(UGARIT_BUILD_TESTS)
+if(UGARIT_FRAMEWORK_BUILD_TESTS)
     include(CTest)
 
     add_executable(c1_abi_c17_test tests/test_abi_c17.c)
@@ -380,7 +397,7 @@ if(UGARIT_BUILD_TESTS)
     )
 endif()
 
-if(UGARIT_BUILD_FUZZERS)
+if(UGARIT_FRAMEWORK_BUILD_FUZZERS)
     foreach(_fuzzer_target IN ITEMS
         fuzz_wire_frame
         fuzz_manifest_backup
@@ -400,8 +417,10 @@ if(UGARIT_BUILD_FUZZERS)
     endforeach()
 endif()
 
-install(TARGETS ugarit_framework
-    EXPORT ugarit_frameworkTargets
-    ARCHIVE DESTINATION lib
-)
-install(DIRECTORY include/ugarit DESTINATION include)
+if(UGARIT_FRAMEWORK_INSTALL)
+    install(TARGETS ugarit_framework
+        EXPORT ugarit_frameworkTargets
+        ARCHIVE DESTINATION lib
+    )
+    install(DIRECTORY include/ugarit DESTINATION include)
+endif()

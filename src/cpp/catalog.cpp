@@ -279,7 +279,8 @@ Status Catalog::create_table(MvccTransaction &tx,
     return Status::Ok();
 }
 
-Status Catalog::drop_table(MvccTransaction &tx, const std::string &table_name) {
+Status Catalog::detach_table(MvccTransaction &tx, const std::string &table_name,
+                             TableSchema &out_schema) {
     if (!is_valid_identifier(table_name)) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid table name");
     }
@@ -287,7 +288,7 @@ Status Catalog::drop_table(MvccTransaction &tx, const std::string &table_name) {
     Status st = get_table(tx, table_name, &schema);
     if (!st.ok()) return st;
 
-    // Fence row changes before walking the table's row and index key ranges.
+    // Fence row changes before detaching the table.
     st = store_.del(tx, table_key(table_name));
     if (!st.ok()) return st;
 
@@ -298,6 +299,14 @@ Status Catalog::drop_table(MvccTransaction &tx, const std::string &table_name) {
             return st;
         }
     }
+    out_schema = std::move(schema);
+    return Status::Ok();
+}
+
+Status Catalog::drop_table(MvccTransaction &tx, const std::string &table_name) {
+    TableSchema schema{};
+    Status st = detach_table(tx, table_name, schema);
+    if (!st.ok()) return st;
     const std::string tid_str = std::to_string(schema.table_id);
     for (const auto &prefix : {std::string("__row/") + tid_str + "/",
                                std::string("__idx/") + tid_str + "/"}) {

@@ -88,6 +88,13 @@ public:
                                      std::string_view prefix,
                                      std::vector<MvccRow> *out_rows) const;
 
+    // Returns up to limit snapshot-visible keys in order, strictly after the cursor.
+    // Use an empty cursor for the first page and the last returned key after that.
+    // The cursor can refer to a key in out_rows from the previous page.
+    [[nodiscard]] Status scan_prefix_page(const MvccTransaction &tx,
+                                          std::string_view prefix, std::string_view after,
+                                          std::size_t limit, std::vector<MvccRow> *out_rows) const;
+
     // Protect an existing, snapshot-visible key until the transaction ends.
     // Other guards may coexist. A writer to the guarded key must retry while
     // another guard is active, or if a guarded write committed after its snapshot.

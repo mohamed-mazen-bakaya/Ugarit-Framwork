@@ -351,44 +351,40 @@ Status MvccStore::scan(const MvccTransaction &tx,
 Status MvccStore::scan_prefix(const MvccTransaction &tx,
                               std::string_view prefix,
                               std::vector<MvccRow> *out_rows) const {
-    if (out_rows == nullptr || !tx.active_ || tx.store_ != this) {
-        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid scan_prefix arguments");
-    }
-    out_rows->clear();
+    return scan_prefix_page(tx, prefix, {}, static_cast<std::size_t>(-1), out_rows);
+}
 
-    std::map<std::string, MvccRow> merged;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        auto it = prefix.empty() ? index_.begin() : index_.lower_bound(prefix);
-        for (; it != index_.end(); ++it) {
-            if (!prefix.empty() &&
-                (it->first.size() < prefix.size() ||
-                 it->first.compare(0, prefix.size(), prefix) != 0)) {
-                break;
-            }
-            const Version *vis = find_visible_version(it->second, tx.snapshot_ts_);
-            if (vis != nullptr && !vis->deleted) {
-                merged.emplace(it->first, MvccRow{it->first, vis->value});
-            }
-        }
+Status MvccStore::scan_prefix_page(const MvccTransaction &tx,
+                                   std::string_view prefix, std::string_view after,
+                                   std::size_t limit, std::vector<MvccRow> *out_rows) const {
+    if (out_rows == nullptr || !tx.active_ || tx.store_ != this ||
+        (!after.empty() && !after.starts_with(prefix))) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid prefix scan arguments");
     }
+    // The cursor may refer to a key in the previous output page.
+    std::vector<MvccRow> page;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto index_it = after.empty() ? index_.lower_bound(prefix) : index_.upper_bound(after);
+    const auto &writes = tx.write_set_;
+    // Pending writes use the same ordering as the committed index.
+    const std::string start(after.empty() ? prefix : after);
+    auto write_it = after.empty() ? writes.lower_bound(start) : writes.upper_bound(start);
 
-    for (const auto &[k, pw] : tx.write_set_) {
-        if (!prefix.empty() &&
-            (k.size() < prefix.size() || k.compare(0, prefix.size(), prefix) != 0)) {
-            continue;
-        }
-        if (pw.deleted) {
-            merged.erase(k);
+    while (page.size() < limit) {
+        const bool has_index = index_it != index_.end() && index_it->first.starts_with(prefix);
+        const bool has_write = write_it != writes.end() && write_it->first.starts_with(prefix);
+        if (!has_index && !has_write) break;
+        if (has_write && (!has_index || write_it->first <= index_it->first)) {
+            if (has_index && write_it->first == index_it->first) ++index_it;
+            if (!write_it->second.deleted) page.push_back({write_it->first, write_it->second.value});
+            ++write_it;
         } else {
-            merged[k] = MvccRow{k, pw.value};
+            const auto *visible = find_visible_version(index_it->second, tx.snapshot_ts_);
+            if (visible && !visible->deleted) page.push_back({index_it->first, visible->value});
+            ++index_it;
         }
     }
-
-    out_rows->reserve(merged.size());
-    for (auto &[_, row] : merged) {
-        out_rows->push_back(std::move(row));
-    }
+    *out_rows = std::move(page);
     return Status::Ok();
 }
 

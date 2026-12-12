@@ -11,6 +11,17 @@ active guard or a guarded write committed since its snapshot. The guards release
 on commit, abort, and transaction destruction. No guard is persisted in WAL or
 checkpoints. Replay and snapshot loading require a store with no active transactions.
 
+## Bounded catalog maintenance
+
+Framework v7 includes ordered snapshot pages via
+MvccStore::scan_prefix_page(). Pages include the caller's pending writes.
+Catalog::detach_table() removes metadata under the existing schema fence.
+A consumer that uses detach_table() records cleanup in the same transaction
+and reclaims the retired table ID's key ranges separately. The existing
+Catalog::drop_table() still stages metadata and data deletion together.
+This release incorporates the tested v6.1.1 development snapshot. The
+v7 release tag and the 7.0.0 CMake and SBOM versions identify the release.
+
 ## Standards & ABI Boundary
 - **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..13`.
 - **Internal C (`src/c/*.c`)**: ISO C23 (`-std=c23`, probed via `check_c_source_compiles` for `__STDC_VERSION__ >= 202000L`, single-argument `static_assert`, `bool`, and `nullptr` so both GCC 14.2+ and Clang 18.1+ are supported).

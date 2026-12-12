@@ -83,6 +83,28 @@ void test_snapshot_isolation_and_no_phantoms() {
     store.abort(reader);
 }
 
+void test_paged_scan_reuses_result_buffer() {
+    MvccStore store;
+    MvccTransaction tx;
+    const std::string prefix = "scan/reusable_cursor_with_a_long_key/";
+    const auto first_key = prefix + "a";
+    const auto second_key = prefix + "b";
+    UGARIT_CHECK(store.begin(&tx).ok());
+    UGARIT_CHECK(store.put(tx, first_key, to_bytes("first")).ok());
+    UGARIT_CHECK(store.put(tx, second_key, to_bytes("second")).ok());
+    UGARIT_CHECK(store.commit(tx).ok());
+
+    UGARIT_CHECK(store.begin(&tx).ok());
+    std::vector<MvccRow> rows;
+    UGARIT_CHECK(store.scan_prefix_page(tx, prefix, {}, 1, &rows).ok());
+    UGARIT_CHECK(rows.size() == 1 && rows.front().key == first_key);
+    UGARIT_CHECK(store.scan_prefix_page(tx, prefix, rows.back().key, 1, &rows).ok());
+    UGARIT_CHECK(rows.size() == 1 && rows.front().key == second_key);
+    UGARIT_CHECK(store.scan_prefix_page(tx, prefix, rows.back().key, 1, &rows).ok());
+    UGARIT_CHECK(rows.empty());
+    UGARIT_CHECK(store.commit(tx).ok());
+}
+
 void test_first_updater_wins_and_write_skew() {
     std::cout << "[C6] test_first_updater_wins_and_write_skew\n";
     MvccStore store;
@@ -645,6 +667,7 @@ void test_index_key_no_collision_and_ordered_types() {
 
 int main() {
     test_snapshot_isolation_and_no_phantoms();
+    test_paged_scan_reuses_result_buffer();
     test_first_updater_wins_and_write_skew();
     test_shared_schema_guards();
     test_ologn_pinned_history_pruning();

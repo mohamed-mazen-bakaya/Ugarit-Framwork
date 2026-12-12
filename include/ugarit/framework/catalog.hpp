@@ -52,6 +52,11 @@ public:
     [[nodiscard]] Status drop_table(MvccTransaction &tx,
                                     const std::string &table_name);
 
+    // Remove metadata under the table write fence. The caller owns cleanup of
+    // row/index ranges for the retired table ID and must record it in this tx.
+    [[nodiscard]] Status detach_table(MvccTransaction &tx, const std::string &table_name,
+                                     TableSchema &out_schema);
+
     [[nodiscard]] Status get_table(const MvccTransaction &tx,
                                    const std::string &table_name,
                                    TableSchema *out_schema) const;

@@ -5,35 +5,40 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPDX_PATH = os.path.join(ROOT, "sbom", "ugarit-framework.spdx.json")
 CDX_PATH = os.path.join(ROOT, "sbom", "ugarit-framework.cdx.json")
+PINS_PATH = os.path.join(ROOT, "cmake", "toolchain_pins.json")
+CMAKE_PATH = os.path.join(ROOT, "CMakeLists.txt")
+LICENSE_PATH = os.path.join(ROOT, "LICENSE")
 
-def detect_openssl_version() -> str:
-    for exe in (shutil.which("openssl"), r"C:\msys64\clang64\bin\openssl.exe", "/usr/bin/openssl"):
-        if exe and os.path.isfile(exe):
-            try:
-                out = subprocess.check_output([exe, "version"], text=True, stderr=subprocess.DEVNULL).strip()
-                m = re.search(r"OpenSSL\s+([0-9]+\.[0-9]+\.[0-9]+[a-z]?)", out)
-                if m:
-                    return m.group(1)
-            except Exception:
-                pass
-    return "4.1.1"
+
+def detect_project_version() -> str:
+    with open(CMAKE_PATH, "r", encoding="utf-8") as f:
+        txt = f.read()
+    m = re.search(r"project\(UgaritFramwork\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", txt)
+    if not m:
+        raise RuntimeError("Could not parse UgaritFramwork VERSION from CMakeLists.txt")
+    return m.group(1)
+
+
+def get_pinned_openssl_version() -> str:
+    with open(PINS_PATH, "r", encoding="utf-8") as f:
+        pins = json.load(f)
+    return str(pins["windows_msys2"]["windows-clang-23"]["openssl"])
+
 
 def get_dependencies() -> list[dict]:
     return [
         {
             "id": "openssl",
             "name": "OpenSSL",
-            "version": detect_openssl_version(),
+            "version": get_pinned_openssl_version(),
             "license": "Apache-2.0",
             "scope": "required",
-            "description": "TLS 1.3, EVP SHA-256, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, AES-256-GCM, CSPRNG",
+            "description": "TLS 1.3, EVP SHA-256, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, AES-256-GCM, CSPRNG (Windows primary 4.1.1; Linux floor 3.5.10 / 3.0+)",
         },
         {
             "id": "oasis-pkcs11-v3",
@@ -61,6 +66,7 @@ def get_dependencies() -> list[dict]:
         },
     ]
 
+
 def list_library_sources() -> list[str]:
     files = []
     for base in ("include", "src"):
@@ -72,16 +78,26 @@ def list_library_sources() -> list[str]:
                     files.append(rel)
     return sorted(files)
 
+
+def list_sbom_files() -> list[str]:
+    files = list_library_sources()
+    if os.path.isfile(LICENSE_PATH):
+        files.append("LICENSE")
+    return sorted(files)
+
+
 def sha256_lf(rel_path: str) -> str:
-    data = open(os.path.join(ROOT, rel_path), "rb").read().replace(b"\r\n", b"\n")
+    with open(os.path.join(ROOT, rel_path), "rb") as f:
+        data = f.read().replace(b"\r\n", b"\n")
     return hashlib.sha256(data).hexdigest()
 
-def build_spdx(sources: list[str], deps: list[dict]) -> dict:
+
+def build_spdx(files: list[str], deps: list[dict], proj_ver: str) -> dict:
     packages = [
         {
             "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
             "name": "Ugarit-Framwork",
-            "versionInfo": "1.0.2",
+            "versionInfo": proj_ver,
             "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
             "filesAnalyzed": True,
             "licenseConcluded": "Apache-2.0",
@@ -116,7 +132,7 @@ def build_spdx(sources: list[str], deps: list[dict]) -> dict:
         })
 
     spdx_files = []
-    for rel in sources:
+    for rel in files:
         fid = "SPDXRef-File-" + hashlib.sha256(rel.encode("utf-8")).hexdigest()[:16]
         spdx_files.append({
             "SPDXID": fid,
@@ -135,10 +151,10 @@ def build_spdx(sources: list[str], deps: list[dict]) -> dict:
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
-        "name": "Ugarit-Framwork-1.0.2-SBOM",
-        "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-1.0.2",
+        "name": f"Ugarit-Framwork-{proj_ver}-SBOM",
+        "documentNamespace": f"https://ugarit-db.org/spdx/ugarit-framework-{proj_ver}",
         "creationInfo": {
-            "created": "2026-12-11T10:30:00Z",
+            "created": "2026-12-12T10:00:00Z",
             "creators": ["Tool: scripts/generate_sbom.py"],
             "licenseListVersion": "3.24",
         },
@@ -147,7 +163,8 @@ def build_spdx(sources: list[str], deps: list[dict]) -> dict:
         "relationships": relationships,
     }
 
-def build_cdx(sources: list[str], deps: list[dict]) -> dict:
+
+def build_cdx(files: list[str], deps: list[dict], proj_ver: str) -> dict:
     components = []
     for dep in deps:
         components.append({
@@ -159,12 +176,12 @@ def build_cdx(sources: list[str], deps: list[dict]) -> dict:
             "description": dep["description"],
             "licenses": [{"license": {"id": dep["license"]}}],
         })
-    for rel in sources:
+    for rel in files:
         components.append({
             "type": "file",
             "bom-ref": f"file:{rel}",
             "name": rel,
-            "version": "1.0.2",
+            "version": proj_ver,
             "hashes": [{"alg": "SHA-256", "content": sha256_lf(rel)}],
             "licenses": [{"license": {"id": "Apache-2.0"}}],
         })
@@ -174,26 +191,63 @@ def build_cdx(sources: list[str], deps: list[dict]) -> dict:
         "serialNumber": "urn:uuid:7b4e1e20-6f9c-4c3b-9b85-100000000003",
         "version": 1,
         "metadata": {
-            "timestamp": "2026-12-11T10:30:00Z",
+            "timestamp": "2026-12-12T10:00:00Z",
             "component": {
                 "type": "library",
-                "bom-ref": "pkg:ugarit/ugarit-framework@1.0.2",
+                "bom-ref": f"pkg:ugarit/ugarit-framework@{proj_ver}",
                 "name": "Ugarit-Framwork",
-                "version": "1.0.2",
+                "version": proj_ver,
                 "licenses": [{"license": {"id": "Apache-2.0"}}],
             },
         },
         "components": components,
     }
 
+
+def first_dict_diff(actual, expected, path: str = "") -> str | None:
+    if type(actual) is not type(expected):
+        return f"{path or '<root>'}: type {type(actual).__name__} != {type(expected).__name__}"
+    if isinstance(actual, dict):
+        if set(actual.keys()) != set(expected.keys()):
+            missing = sorted(set(expected.keys()) - set(actual.keys()))
+            extra = sorted(set(actual.keys()) - set(expected.keys()))
+            return f"{path or '<root>'}: keys mismatch (missing={missing}, extra={extra})"
+        for k in expected:
+            d = first_dict_diff(actual[k], expected[k], f"{path}.{k}" if path else str(k))
+            if d:
+                return d
+        return None
+    if isinstance(actual, list):
+        if len(actual) != len(expected):
+            return f"{path}: list length {len(actual)} != {len(expected)}"
+        for idx, (a, e) in enumerate(zip(actual, expected)):
+            d = first_dict_diff(a, e, f"{path}[{idx}]")
+            if d:
+                return d
+        return None
+    if actual != expected:
+        return f"{path}: {actual!r} != {expected!r}"
+    return None
+
+
 def verify() -> int:
-    sources = list_library_sources()
+    if not os.path.isfile(LICENSE_PATH):
+        print("Missing LICENSE file at repository root", file=sys.stderr)
+        return 1
+    with open(LICENSE_PATH, "r", encoding="utf-8") as f:
+        lic_txt = f.read()
+    if "Apache License" not in lic_txt or "Version 2.0" not in lic_txt:
+        print("LICENSE must contain Apache License Version 2.0 text", file=sys.stderr)
+        return 1
+
     if not os.path.isfile(SPDX_PATH) or not os.path.isfile(CDX_PATH):
         print("SBOM files missing; run scripts/generate_sbom.py", file=sys.stderr)
         return 1
 
-    spdx = json.load(open(SPDX_PATH, "r", encoding="utf-8"))
-    cdx = json.load(open(CDX_PATH, "r", encoding="utf-8"))
+    with open(SPDX_PATH, "r", encoding="utf-8") as f:
+        spdx = json.load(f)
+    with open(CDX_PATH, "r", encoding="utf-8") as f:
+        cdx = json.load(f)
 
     if spdx.get("spdxVersion") != "SPDX-2.3" or spdx.get("dataLicense") != "CC0-1.0":
         print("Invalid SPDX header", file=sys.stderr)
@@ -204,47 +258,34 @@ def verify() -> int:
             print(f"SPDX package missing license: {pkg.get('name')}", file=sys.stderr)
             return 1
 
-    expected_hashes = {rel: sha256_lf(rel) for rel in sources}
-
-    spdx_file_hashes = {}
-    for f in spdx.get("files", []):
-        fn = f.get("fileName", "")
-        cks = f.get("checksums", [])
-        sha = next((c.get("checksumValue") for c in cks if c.get("algorithm") == "SHA256"), "")
-        spdx_file_hashes[fn] = sha
-
-    if set(spdx_file_hashes.keys()) != set(expected_hashes.keys()):
-        print("SPDX file list mismatch against working tree", file=sys.stderr)
-        return 1
-    for rel, exp_sha in expected_hashes.items():
-        if spdx_file_hashes.get(rel) != exp_sha:
-            print(f"SPDX SHA-256 mismatch for {rel}: expected {exp_sha}, got {spdx_file_hashes.get(rel)}", file=sys.stderr)
-            return 1
-
     if cdx.get("bomFormat") != "CycloneDX" or cdx.get("specVersion") != "1.5":
         print("Invalid CycloneDX header", file=sys.stderr)
         return 1
-    cdx_file_hashes = {}
     for comp in cdx.get("components", []):
         lics = comp.get("licenses", [])
         if not lics or not lics[0].get("license", {}).get("id"):
             print(f"CycloneDX component missing license: {comp.get('name')}", file=sys.stderr)
             return 1
-        if comp.get("type") == "file":
-            hashes = comp.get("hashes", [])
-            sha = next((h.get("content") for h in hashes if h.get("alg") == "SHA-256"), "")
-            cdx_file_hashes[comp.get("name", "")] = sha
 
-    if set(cdx_file_hashes.keys()) != set(expected_hashes.keys()):
-        print("CycloneDX file list mismatch against working tree", file=sys.stderr)
+    files = list_sbom_files()
+    deps = get_dependencies()
+    proj_ver = detect_project_version()
+    expected_spdx = build_spdx(files, deps, proj_ver)
+    expected_cdx = build_cdx(files, deps, proj_ver)
+
+    spdx_diff = first_dict_diff(spdx, expected_spdx)
+    if spdx_diff:
+        print(f"SPDX full-document verification failed: {spdx_diff}", file=sys.stderr)
         return 1
-    for rel, exp_sha in expected_hashes.items():
-        if cdx_file_hashes.get(rel) != exp_sha:
-            print(f"CycloneDX SHA-256 mismatch for {rel}: expected {exp_sha}, got {cdx_file_hashes.get(rel)}", file=sys.stderr)
-            return 1
 
-    print(f"[SBOM GATE OK] SPDX-2.3 & CycloneDX-1.5 verified ({len(sources)} source hashes matched).")
+    cdx_diff = first_dict_diff(cdx, expected_cdx)
+    if cdx_diff:
+        print(f"CycloneDX full-document verification failed: {cdx_diff}", file=sys.stderr)
+        return 1
+
+    print(f"[SBOM GATE OK] SPDX-2.3 & CycloneDX-1.5 exact-match verified ({len(files)} file hashes, v{proj_ver}).")
     return 0
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -254,16 +295,18 @@ def main() -> int:
         return verify()
 
     os.makedirs(os.path.join(ROOT, "sbom"), exist_ok=True)
-    sources = list_library_sources()
+    files = list_sbom_files()
     deps = get_dependencies()
+    proj_ver = detect_project_version()
     with open(SPDX_PATH, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(build_spdx(sources, deps), f, indent=2)
+        json.dump(build_spdx(files, deps, proj_ver), f, indent=2)
         f.write("\n")
     with open(CDX_PATH, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(build_cdx(sources, deps), f, indent=2)
+        json.dump(build_cdx(files, deps, proj_ver), f, indent=2)
         f.write("\n")
-    print(f"Generated {SPDX_PATH} and {CDX_PATH} ({len(sources)} source files).")
+    print(f"Generated {SPDX_PATH} and {CDX_PATH} ({len(files)} files, v{proj_ver}).")
     return verify()
+
 
 if __name__ == "__main__":
     sys.exit(main())

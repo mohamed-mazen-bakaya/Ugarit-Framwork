@@ -92,15 +92,23 @@ jobs:
         include:
           - preset: windows-clang-debug
             msystem: CLANG64
+            cc: clang.exe
+            cxx: clang++.exe
             pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
           - preset: windows-clang-lite-debug
             msystem: CLANG64
+            cc: clang.exe
+            cxx: clang++.exe
             pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
           - preset: windows-clang-release
             msystem: CLANG64
+            cc: clang.exe
+            cxx: clang++.exe
             pkgs: mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-openssl mingw-w64-clang-x86_64-python-cffi
           - preset: windows-gcc-debug
             msystem: UCRT64
+            cc: gcc.exe
+            cxx: g++.exe
             pkgs: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-python-cffi
     steps:
       - uses: actions/checkout@v4
@@ -112,6 +120,12 @@ jobs:
       - name: Configure, Build & Test
         shell: msys2 {0}
         run: |
-          cmake --preset "${{ matrix.preset }}"
+          PREFIX_WIN="$(cygpath -m "$MINGW_PREFIX")"
+          export UGARIT_MSYS2_BIN="${PREFIX_WIN}/bin"
+          cmake --preset "${{ matrix.preset }}" \
+            -DCMAKE_C_COMPILER="${PREFIX_WIN}/bin/${{ matrix.cc }}" \
+            -DCMAKE_CXX_COMPILER="${PREFIX_WIN}/bin/${{ matrix.cxx }}" \
+            -DOPENSSL_ROOT_DIR="${PREFIX_WIN}" \
+            -DPython3_EXECUTABLE="${PREFIX_WIN}/bin/python.exe"
           cmake --build --preset "${{ matrix.preset }}"
           ctest --preset "${{ matrix.preset }}" --output-on-failure

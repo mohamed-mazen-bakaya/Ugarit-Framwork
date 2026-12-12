@@ -26,7 +26,7 @@
         "rhs": "Windows"
       },
       "environment": {
-        "PATH": "C:/msys64/clang64/bin;$penv{PATH}"
+        "PATH": "$penv{UGARIT_MSYS2_BIN};C:/msys64/clang64/bin;$penv{PATH}"
       },
       "cacheVariables": {
         "CMAKE_C_COMPILER": "C:/msys64/clang64/bin/clang.exe",
@@ -71,7 +71,7 @@
         "rhs": "Windows"
       },
       "environment": {
-        "PATH": "C:/msys64/ucrt64/bin;$penv{PATH}"
+        "PATH": "$penv{UGARIT_MSYS2_BIN};C:/msys64/ucrt64/bin;$penv{PATH}"
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",

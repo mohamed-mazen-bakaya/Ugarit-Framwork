@@ -114,7 +114,8 @@ MvccTransaction::MvccTransaction(MvccTransaction &&other) noexcept
       tx_id_(other.tx_id_),
       snapshot_ts_(other.snapshot_ts_),
       active_(other.active_),
-      write_set_(std::move(other.write_set_)) {
+      write_set_(std::move(other.write_set_)),
+      guarded_keys_(std::move(other.guarded_keys_)) {
     other.store_ = nullptr;
     other.tx_id_ = 0;
     other.snapshot_ts_ = 0;
@@ -133,6 +134,7 @@ MvccTransaction &MvccTransaction::operator=(MvccTransaction &&other) noexcept {
         snapshot_ts_ = other.snapshot_ts_;
         active_ = other.active_;
         write_set_ = std::move(other.write_set_);
+        guarded_keys_ = std::move(other.guarded_keys_);
         other.store_ = nullptr;
         other.tx_id_ = 0;
         other.snapshot_ts_ = 0;
@@ -170,6 +172,10 @@ const MvccStore::Version *MvccStore::find_visible_version(
 }
 
 void MvccStore::release_tx_locked(MvccTransaction &tx) {
+    for (const auto &key : tx.guarded_keys_) {
+        --index_.at(key).guard_count;
+    }
+    tx.guarded_keys_.clear();
     for (const auto &[key, _] : tx.write_set_) {
         auto it = index_.find(key);
         if (it != index_.end() && it->second.write_lock_tx_id == tx.tx_id_) {
@@ -239,19 +245,13 @@ void MvccStore::prune_locked(std::size_t max_entries, MvccPruneStats *out_stats)
 }
 
 Status MvccStore::acquire_write_lock_locked(MvccTransaction &tx, const std::string &key) {
-    auto [it, inserted] = index_.try_emplace(key, KeyState{});
-    KeyState &ks = it->second;
-    if (ks.write_lock_tx_id != 0 && ks.write_lock_tx_id != tx.tx_id_) {
-        if (inserted && ks.versions.empty()) {
-            index_.erase(it);
-        }
+    KeyState &ks = index_[key];
+    if ((ks.write_lock_tx_id != 0 && ks.write_lock_tx_id != tx.tx_id_) ||
+        ks.guard_count > static_cast<std::size_t>(tx.guarded_keys_.contains(key))) {
         return Status::Error(UGARIT_ERR_WRITE_BUSY, StatusDetail::NONE,
-                             "Key locked by another active writer");
+                             "Key locked or guarded by another transaction");
     }
-    if (ks.latest_commit_ts > tx.snapshot_ts_) {
-        if (inserted && ks.versions.empty()) {
-            index_.erase(it);
-        }
+    if (ks.latest_commit_ts > tx.snapshot_ts_ || ks.latest_guarded_write_ts > tx.snapshot_ts_) {
         return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE,
                              "Key modified after snapshot was taken");
     }
@@ -274,6 +274,7 @@ Status MvccStore::begin(MvccTransaction *out_tx) {
     out_tx->snapshot_ts_ = committed_ts_;
     out_tx->active_ = true;
     out_tx->write_set_.clear();
+    out_tx->guarded_keys_.clear();
     active_snapshots_.insert(out_tx->snapshot_ts_);
     return Status::Ok();
 }
@@ -391,6 +392,35 @@ Status MvccStore::scan_prefix(const MvccTransaction &tx,
     return Status::Ok();
 }
 
+Status MvccStore::guard_key(MvccTransaction &tx, std::string_view key) {
+    if (!tx.active_ || tx.store_ != this || key.empty()) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::guard_key arguments");
+    }
+    const std::string owned_key(key);
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = index_.find(key);
+    if (it != index_.end()) {
+        auto &state = it->second;
+        if (state.write_lock_tx_id == tx.tx_id_) {
+            if (!tx.write_set_.at(owned_key).deleted) return Status::Ok();
+        } else {
+            if (state.write_lock_tx_id != 0) {
+                return Status::Error(UGARIT_ERR_WRITE_BUSY, StatusDetail::NONE, "Key locked by another transaction");
+            }
+            if (state.latest_commit_ts > tx.snapshot_ts_) {
+                return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE,
+                                     "Guarded key modified after snapshot was taken");
+            }
+            const auto *version = find_visible_version(state, tx.snapshot_ts_);
+            if (version != nullptr && !version->deleted) {
+                if (tx.guarded_keys_.insert(owned_key).second) ++state.guard_count;
+                return Status::Ok();
+            }
+        }
+    }
+    return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "Cannot guard a missing key");
+}
+
 Status MvccStore::put(MvccTransaction &tx,
                       std::string_view key,
                       const std::vector<std::uint8_t> &value) {
@@ -481,6 +511,11 @@ Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
     if (wal_lsn > applied_wal_lsn_) {
         applied_wal_lsn_ = wal_lsn;
     }
+    // A schema writer whose snapshot missed a guarded commit could otherwise
+    // backfill an incomplete index or miss a row when dropping the table.
+    for (const auto &key : tx.guarded_keys_) {
+        index_.at(key).latest_guarded_write_ts = commit_ts;
+    }
     for (auto &[k, pw] : tx.write_set_) {
         KeyState &ks = index_[k];
         if (!ks.versions.empty() || pw.deleted) {
@@ -488,17 +523,8 @@ Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
         }
         ks.versions.push_back(Version{commit_ts, pw.deleted, std::move(pw.value)});
         ks.latest_commit_ts = commit_ts;
-        ks.write_lock_tx_id = 0;
     }
-
-    auto sit = active_snapshots_.find(tx.snapshot_ts_);
-    if (sit != active_snapshots_.end()) {
-        active_snapshots_.erase(sit);
-    }
-    tx.write_set_.clear();
-    tx.active_ = false;
-    tx.store_ = nullptr;
-    tx.store_alive_.reset();
+    release_tx_locked(tx);
 
     if (auto_prune_threshold_ > 0U && obsolete_index_.size() >= auto_prune_threshold_) {
         prune_locked(kAutoPruneBatch, nullptr);
@@ -549,6 +575,9 @@ Status MvccStore::replay_wal_records(const std::vector<WalRecord> &records) {
     }
 
     std::lock_guard<std::mutex> lk(mu_);
+    if (!active_snapshots_.empty()) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "WAL replay requires no active transactions");
+    }
     for (std::uint64_t tid : commit_order) {
         const auto &acc = tx_map[tid];
         if (!acc.has_begin && acc.ops.empty()) continue;
@@ -680,6 +709,9 @@ Status MvccStore::load_snapshot(const std::vector<std::uint8_t> &bytes) {
     }
 
     std::lock_guard<std::mutex> lk(mu_);
+    if (!active_snapshots_.empty()) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Snapshot load requires no active transactions");
+    }
     index_ = std::move(new_index);
     obsolete_index_.clear();
     committed_ts_ = snap_ts;

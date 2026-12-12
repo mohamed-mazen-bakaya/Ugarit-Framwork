@@ -287,22 +287,35 @@ Status Catalog::drop_table(MvccTransaction &tx, const std::string &table_name) {
     Status st = get_table(tx, table_name, &schema);
     if (!st.ok()) return st;
 
+    // Fence row changes before walking the table's row and index key ranges.
+    st = store_.del(tx, table_key(table_name));
+    if (!st.ok()) return st;
+
     for (const auto &ix : schema.indexes) {
         st = store_.del(tx, index_meta_key(table_name, ix.name));
-        if (!st.ok()) return st;
+        if (!st.ok()) {
+            store_.abort(tx);
+            return st;
+        }
     }
     const std::string tid_str = std::to_string(schema.table_id);
     for (const auto &prefix : {std::string("__row/") + tid_str + "/",
                                std::string("__idx/") + tid_str + "/"}) {
         std::vector<MvccRow> dead_rows;
         st = store_.scan_prefix(tx, prefix, &dead_rows);
-        if (!st.ok()) return st;
+        if (!st.ok()) {
+            store_.abort(tx);
+            return st;
+        }
         for (const auto &r : dead_rows) {
             st = store_.del(tx, r.key);
-            if (!st.ok()) return st;
+            if (!st.ok()) {
+                store_.abort(tx);
+                return st;
+            }
         }
     }
-    return store_.del(tx, table_key(table_name));
+    return Status::Ok();
 }
 
 Status Catalog::get_table(const MvccTransaction &tx,

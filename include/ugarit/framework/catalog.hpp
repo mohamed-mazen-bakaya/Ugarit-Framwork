@@ -48,6 +48,7 @@ public:
                                       const std::vector<ColumnDef> &columns,
                                       TableSchema *out_schema = nullptr);
 
+    // A failure after staging table removal aborts the transaction.
     [[nodiscard]] Status drop_table(MvccTransaction &tx,
                                     const std::string &table_name);
 

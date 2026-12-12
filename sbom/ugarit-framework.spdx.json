@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-5.0.0-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-5.0.0",
+  "name": "Ugarit-Framwork-6.0.0-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-6.0.0",
   "creationInfo": {
     "created": "2026-12-12T10:00:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "5.0.0",
+      "versionInfo": "6.0.0",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",
@@ -110,7 +110,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "015ef48f017c580ce65b17c50139ac14b8e5ec551e3d5f29666b8e30b09b6175"
+          "checksumValue": "1ba9d73f54cd9d0f3dd97eb192ee713db19fed7d15db05ee3107f5f186d8c46b"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -182,7 +182,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "58c175e45e5a3c0a4b18128761c90e31138c2e5d77a7557983121779aa57b1fa"
+          "checksumValue": "2b0b0765f047039ef18f6edcb59b16328f9f5768f0dca1f172b8cefabc28a603"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -350,7 +350,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "93a2c8d7d4118ae0eea04f657cd52242a41c783b69319f926e314bad55a62be8"
+          "checksumValue": "353d2c0b7739f7006169730f9762546b703d7cd01ae262b2e038a3f7791df326"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -434,7 +434,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "040e979d418111be041746ba1715a0b69d6c3d80051312fa84a9680358ca4499"
+          "checksumValue": "757fe7dd2c2f7fb3ee3fbb0b5573fbe702c936923fbd6733427bdb17d2779299"
         }
       ],
       "licenseConcluded": "Apache-2.0",

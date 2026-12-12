@@ -136,6 +136,52 @@ void test_first_updater_wins_and_write_skew() {
     UGARIT_CHECK(store.commit(s2).ok());
 }
 
+void test_shared_schema_guards() {
+    std::cout << "[C6] test_shared_schema_guards\n";
+    MvccStore store;
+    MvccTransaction a;
+    MvccTransaction b;
+    MvccTransaction ddl;
+    MvccTransaction late_writer;
+    UGARIT_CHECK(store.begin(&a).ok());
+    UGARIT_CHECK(store.guard_key(a, "missing").code == UGARIT_ERR_NOT_FOUND);
+    UGARIT_CHECK(store.put(a, "schema", to_bytes("v1")).ok());
+    UGARIT_CHECK(store.guard_key(a, "schema").ok());
+    UGARIT_CHECK(store.commit(a).ok());
+
+    UGARIT_CHECK(store.begin(&ddl).ok());
+    UGARIT_CHECK(store.begin(&late_writer).ok());
+    UGARIT_CHECK(store.begin(&a).ok());
+    UGARIT_CHECK(store.begin(&b).ok());
+    UGARIT_CHECK(store.guard_key(a, "schema").ok());
+    UGARIT_CHECK(store.guard_key(a, "schema").ok());
+    UGARIT_CHECK(store.guard_key(b, "schema").ok());
+    UGARIT_CHECK(store.put(a, "row/1", to_bytes("first")).ok());
+    UGARIT_CHECK(store.put(b, "row/2", to_bytes("second")).ok());
+    UGARIT_CHECK(store.del(ddl, "schema").code == UGARIT_ERR_WRITE_BUSY);
+    UGARIT_CHECK(store.commit(a).ok());
+    UGARIT_CHECK(store.commit(b).ok());
+    UGARIT_CHECK(store.del(ddl, "schema").code == UGARIT_ERR_STALE_SNAPSHOT);
+    store.abort(ddl);
+    UGARIT_CHECK(store.guard_key(late_writer, "schema").ok());
+    UGARIT_CHECK(store.commit(late_writer).ok());
+
+    UGARIT_CHECK(store.begin(&a).ok());
+    UGARIT_CHECK(store.begin(&ddl).ok());
+    UGARIT_CHECK(store.guard_key(a, "schema").ok());
+    {
+        MvccTransaction moved(std::move(a));
+        UGARIT_CHECK(store.del(ddl, "schema").code == UGARIT_ERR_WRITE_BUSY);
+    }
+    // An abandoned guard without a committed write leaves no conflict.
+    UGARIT_CHECK(store.put(ddl, "schema", to_bytes("v2")).ok());
+    UGARIT_CHECK(store.begin(&b).ok());
+    UGARIT_CHECK(store.guard_key(b, "schema").code == UGARIT_ERR_WRITE_BUSY);
+    UGARIT_CHECK(store.commit(ddl).ok());
+    UGARIT_CHECK(store.guard_key(b, "schema").code == UGARIT_ERR_STALE_SNAPSHOT);
+    store.abort(b);
+}
+
 void test_ologn_pinned_history_pruning() {
     std::cout << "[C6] test_ologn_pinned_history_pruning\n";
     MvccStore store;
@@ -495,6 +541,10 @@ void test_failed_commit_outcome_unknown_on_watermark_fault() {
     MvccStore store(&wal);
     MvccTransaction tx;
     UGARIT_CHECK(store.begin(&tx).ok());
+    UGARIT_CHECK(store.put(tx, "schema", to_bytes("v1")).ok());
+    UGARIT_CHECK(store.commit(tx).ok());
+    UGARIT_CHECK(store.begin(&tx).ok());
+    UGARIT_CHECK(store.guard_key(tx, "schema").ok());
     UGARIT_CHECK(store.put(tx, "acct:bob", to_bytes("100")).ok());
 
     // append_batch does: (1) fsync WAL batch, (2) fsync watermark slot.
@@ -503,6 +553,9 @@ void test_failed_commit_outcome_unknown_on_watermark_fault() {
     Status cst = store.commit(tx);
     UGARIT_CHECK(!cst.ok() && cst.code == UGARIT_ERR_POISONED &&
                  cst.detail == StatusDetail::OUTCOME_UNKNOWN);
+    UGARIT_CHECK(store.begin(&tx).ok());
+    UGARIT_CHECK(store.put(tx, "schema", to_bytes("v2")).ok());
+    store.abort(tx);
 
     fs.clear_faults();
     fs.simulate_crash(CrashSectorSelection{});
@@ -593,6 +646,7 @@ void test_index_key_no_collision_and_ordered_types() {
 int main() {
     test_snapshot_isolation_and_no_phantoms();
     test_first_updater_wins_and_write_skew();
+    test_shared_schema_guards();
     test_ologn_pinned_history_pruning();
     test_wal_and_checkpoint_recovery();
     test_transactional_catalog_ddl();

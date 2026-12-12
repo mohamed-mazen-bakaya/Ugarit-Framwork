@@ -58,6 +58,7 @@ private:
     std::uint64_t snapshot_ts_ = 0;
     bool active_ = false;
     std::map<std::string, PendingWrite> write_set_;
+    std::set<std::string, std::less<>> guarded_keys_;
 };
 
 class MvccStore {
@@ -86,6 +87,11 @@ public:
     [[nodiscard]] Status scan_prefix(const MvccTransaction &tx,
                                      std::string_view prefix,
                                      std::vector<MvccRow> *out_rows) const;
+
+    // Protect an existing, snapshot-visible key until the transaction ends.
+    // Other guards may coexist. A writer to the guarded key must retry while
+    // another guard is active, or if a guarded write committed after its snapshot.
+    [[nodiscard]] Status guard_key(MvccTransaction &tx, std::string_view key);
 
     [[nodiscard]] Status put(MvccTransaction &tx,
                              std::string_view key,
@@ -126,6 +132,8 @@ private:
         std::vector<Version> versions; // sorted ascending by commit_ts
         std::uint64_t write_lock_tx_id = 0;
         std::uint64_t latest_commit_ts = 0;
+        std::size_t guard_count = 0;
+        std::uint64_t latest_guarded_write_ts = 0;
     };
 
     void release_tx_locked(MvccTransaction &tx);

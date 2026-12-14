@@ -333,6 +333,13 @@ void test_iterations_fake_salt_queue_limiter_and_gateway() {
     UGARIT_CHECK(one.ok() && two.ok() && full.code == UGARIT_ERR_LIMIT_EXCEEDED);
     UGARIT_CHECK(running.get().ok() && waiting1.get().ok() && waiting2.get().ok());
 
+    AuthRateLimiter source_gate(2U, 250U, 30000U, 32U, 2U);
+    source_gate.record_failure("", "local", 1U);
+    UGARIT_CHECK(source_gate.check_allowed("", "local", 2U).ok());
+    source_gate.record_failure("", "local", 2U);
+    UGARIT_CHECK(!source_gate.check_allowed("known", "local", 3U).ok());
+    UGARIT_CHECK(source_gate.check_allowed("known", "other", 3U).ok());
+
     // Off-worker-pool async CREATE USER via bounded queue.
     std::future<Status> f1;
     UGARIT_CHECK(deriv_q.enqueue_create_user(&store, "bob", "Pw1!", 1300000U, &f1).ok());

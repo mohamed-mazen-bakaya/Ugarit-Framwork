@@ -524,13 +524,16 @@ void AuthRateLimiter::record_failure(const std::string &username,
     std::lock_guard<std::mutex> lk(mu_);
     evict_if_needed_locked(now_ms);
 
-    auto &fs = failures_[{ukey, skey}];
-    ++fs.failures;
-    fs.last_seen_ms = now_ms;
-    const std::uint32_t shift = std::min<std::uint32_t>(fs.failures - 1U, 10U);
-    const std::uint64_t delay = std::min<std::uint64_t>(
-        max_backoff_ms_, base_backoff_ms_ << shift);
-    fs.blocked_until_ms = now_ms + delay;
+    // Before a username is known, count only the source failure.
+    if (!ukey.empty()) {
+        auto &fs = failures_[{ukey, skey}];
+        ++fs.failures;
+        fs.last_seen_ms = now_ms;
+        const std::uint32_t shift = std::min<std::uint32_t>(fs.failures - 1U, 10U);
+        const std::uint64_t delay = std::min<std::uint64_t>(
+            max_backoff_ms_, base_backoff_ms_ << shift);
+        fs.blocked_until_ms = now_ms + delay;
+    }
 
     auto &sfs = source_failures_[skey];
     ++sfs.failures;

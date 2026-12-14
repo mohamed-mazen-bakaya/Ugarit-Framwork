@@ -256,7 +256,11 @@ void test_framed_tls13_scram_plus_and_antidowngrade() {
     UGARIT_CHECK(store.create_user("alice", "SuperSecret!Pass#2026", UGARIT_SCRAM_MIN_ITERATIONS).ok());
 
     ScramClientSession cli("alice", "SuperSecret!Pass#2026", cli_exp, true);
-    ScramServerSession srv(store, srv_exp, true);
+    ScramServerSession srv(
+        [&store](const std::string &name, AuthUserRecord *record, bool *real) {
+            UGARIT_CHECK(name == "alice");
+            return store.challenge_for_user(name, record, real);
+        }, srv_exp, true);
 
     std::string cf;
     UGARIT_CHECK(cli.start(&cf).ok());
@@ -312,6 +316,22 @@ void test_iterations_fake_salt_queue_limiter_and_gateway() {
     std::cout << "[C7] test_iterations_fake_salt_queue_limiter_and_gateway\n";
     AuthUserStore store;
     PasswordDerivationQueue deriv_q(2U);
+
+    std::promise<void> entered, resume;
+    std::future<Status> running, waiting1, waiting2, excess;
+    UGARIT_CHECK(deriv_q.enqueue([&] {
+        entered.set_value();
+        resume.get_future().wait();
+        return Status::Ok();
+    }, &running).ok());
+    entered.get_future().wait();
+    auto work = [] { return Status::Ok(); };
+    const auto one = deriv_q.enqueue(work, &waiting1);
+    const auto two = deriv_q.enqueue(work, &waiting2);
+    const auto full = deriv_q.enqueue(work, &excess);
+    resume.set_value();
+    UGARIT_CHECK(one.ok() && two.ok() && full.code == UGARIT_ERR_LIMIT_EXCEEDED);
+    UGARIT_CHECK(running.get().ok() && waiting1.get().ok() && waiting2.get().ok());
 
     // Off-worker-pool async CREATE USER via bounded queue.
     std::future<Status> f1;

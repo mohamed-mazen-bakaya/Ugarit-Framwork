@@ -7,9 +7,9 @@
     "timestamp": "2026-12-12T10:00:00Z",
     "component": {
       "type": "library",
-      "bom-ref": "pkg:ugarit/ugarit-framework@7.0.0",
+      "bom-ref": "pkg:ugarit/ugarit-framework@8.0.0",
       "name": "Ugarit-Framwork",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "licenses": [
         {
           "license": {
@@ -84,7 +84,7 @@
       "type": "file",
       "bom-ref": "file:LICENSE",
       "name": "LICENSE",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -103,11 +103,11 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/auth.hpp",
       "name": "include/ugarit/framework/auth.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5937e24cbc9708844813a0c04342cb4d23d15fb6aa93c96a1a0b24d98d7ab6bc"
+          "content": "3c6ce536ba97c343990843bf108185a44b7372e85015b69d3c3cbc6d30a66a6c"
         }
       ],
       "licenses": [
@@ -122,7 +122,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/backup_store.hpp",
       "name": "include/ugarit/framework/backup_store.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -141,7 +141,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/catalog.hpp",
       "name": "include/ugarit/framework/catalog.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -160,7 +160,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/checkpoint.hpp",
       "name": "include/ugarit/framework/checkpoint.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -179,7 +179,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/crypto_openssl.h",
       "name": "include/ugarit/framework/crypto_openssl.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -198,7 +198,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/filesystem.hpp",
       "name": "include/ugarit/framework/filesystem.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -217,7 +217,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/keystore.hpp",
       "name": "include/ugarit/framework/keystore.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -236,7 +236,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/manifest.hpp",
       "name": "include/ugarit/framework/manifest.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -255,7 +255,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/mvcc.hpp",
       "name": "include/ugarit/framework/mvcc.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -274,7 +274,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/pkcs11_min.h",
       "name": "include/ugarit/framework/pkcs11_min.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -293,7 +293,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/platform_io.h",
       "name": "include/ugarit/framework/platform_io.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -312,7 +312,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/status.hpp",
       "name": "include/ugarit/framework/status.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -331,7 +331,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/ugarit_abi.h",
       "name": "include/ugarit/framework/ugarit_abi.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -350,7 +350,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/wal.hpp",
       "name": "include/ugarit/framework/wal.hpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -369,7 +369,7 @@
       "type": "file",
       "bom-ref": "file:include/ugarit/framework/wire_frame.h",
       "name": "include/ugarit/framework/wire_frame.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -388,7 +388,7 @@
       "type": "file",
       "bom-ref": "file:src/c/abi_core.c",
       "name": "src/c/abi_core.c",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -407,7 +407,7 @@
       "type": "file",
       "bom-ref": "file:src/c/crc32c_tables.h",
       "name": "src/c/crc32c_tables.h",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -426,7 +426,7 @@
       "type": "file",
       "bom-ref": "file:src/c/crypto_openssl.c",
       "name": "src/c/crypto_openssl.c",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -445,7 +445,7 @@
       "type": "file",
       "bom-ref": "file:src/c/platform_io.c",
       "name": "src/c/platform_io.c",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -464,7 +464,7 @@
       "type": "file",
       "bom-ref": "file:src/c/wire_frame.c",
       "name": "src/c/wire_frame.c",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -483,11 +483,11 @@
       "type": "file",
       "bom-ref": "file:src/cpp/auth.cpp",
       "name": "src/cpp/auth.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ebbd540713336390097500a2883d8b5186ddd4cedd1fcf6f6866e89d51e7355c"
+          "content": "8a1837102462b962d32134a55c55fe2ebc1df1c41bf0f53e93f1190ba730029a"
         }
       ],
       "licenses": [
@@ -502,7 +502,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/backup_store.cpp",
       "name": "src/cpp/backup_store.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -521,7 +521,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/catalog.cpp",
       "name": "src/cpp/catalog.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -540,7 +540,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/checkpoint.cpp",
       "name": "src/cpp/checkpoint.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -559,7 +559,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/fault_filesystem.cpp",
       "name": "src/cpp/fault_filesystem.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -578,7 +578,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/host_filesystem.cpp",
       "name": "src/cpp/host_filesystem.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -597,7 +597,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/keystore.cpp",
       "name": "src/cpp/keystore.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -616,7 +616,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/keystore_pkcs11.cpp",
       "name": "src/cpp/keystore_pkcs11.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -635,7 +635,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/manifest.cpp",
       "name": "src/cpp/manifest.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -654,7 +654,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/mvcc.cpp",
       "name": "src/cpp/mvcc.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -673,7 +673,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/status.cpp",
       "name": "src/cpp/status.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -692,7 +692,7 @@
       "type": "file",
       "bom-ref": "file:src/cpp/wal.cpp",
       "name": "src/cpp/wal.cpp",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "hashes": [
         {
           "alg": "SHA-256",

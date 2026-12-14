@@ -90,6 +90,7 @@ public:
         std::uint32_t new_iterations,
         std::future<Status> *out_future);
 
+    [[nodiscard]] Status enqueue(std::function<Status()> derive, std::future<Status> *out_future);
     void shutdown();
 
 private:
@@ -184,7 +185,13 @@ private:
 
 class ScramServerSession {
 public:
+    using VerifierLookup = std::function<Status(const std::string &, AuthUserRecord *, bool *)>;
+
     ScramServerSession(const AuthUserStore &store,
+                       std::vector<std::uint8_t> tls_exporter,
+                       bool require_plus = true);
+    // Unknown accounts must return a synthetic verifier and set is_real_user to false.
+    ScramServerSession(VerifierLookup lookup,
                        std::vector<std::uint8_t> tls_exporter,
                        bool require_plus = true);
     ~ScramServerSession();
@@ -199,7 +206,7 @@ public:
     }
 
 private:
-    const AuthUserStore &store_;
+    VerifierLookup lookup_;
     std::vector<std::uint8_t> tls_exporter_;
     bool require_plus_ = true;
     bool is_real_user_ = false;

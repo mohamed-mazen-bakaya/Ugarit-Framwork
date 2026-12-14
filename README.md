@@ -22,6 +22,16 @@ Catalog::drop_table() still stages metadata and data deletion together.
 This release incorporates the tested v6.1.1 development snapshot. The
 v7 release tag and the 7.0.0 CMake and SBOM versions identify the release.
 
+## SCRAM verifier lookup
+
+A bounded password derivation queue accepts database-owned provisioning work.
+One background worker executes admitted jobs and returns their status through a future.
+
+The v8 C++ API lets a SCRAM server session fetch an existing verifier from
+an application-owned catalog. The caller supplies salt, iteration count and
+verifier keys. The existing in-memory store constructor continues to work.
+The C ABI is unchanged.
+
 ## Standards & ABI Boundary
 - **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..13`.
 - **Internal C (`src/c/*.c`)**: ISO C23 (`-std=c23`, probed via `check_c_source_compiles` for `__STDC_VERSION__ >= 202000L`, single-argument `static_assert`, `bool`, and `nullptr` so both GCC 14.2+ and Clang 18.1+ are supported).

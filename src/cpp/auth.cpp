@@ -388,7 +388,11 @@ void PasswordDerivationQueue::worker_loop() {
             job = std::move(queue_.front());
             queue_.pop_front();
         }
-        job.promise.set_value(job.fn());
+        try {
+            job.promise.set_value(job.fn());
+        } catch (...) {
+            job.promise.set_exception(std::current_exception());
+        }
     }
 }
 
@@ -401,22 +405,9 @@ Status PasswordDerivationQueue::enqueue_create_user(
     if (store == nullptr || out_future == nullptr) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid queue args");
     }
-    std::lock_guard<std::mutex> lk(mu_);
-    if (stop_) {
-        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "Derivation queue stopped");
-    }
-    if (queue_.size() >= max_pending_) {
-        return Status::Error(UGARIT_ERR_LIMIT_EXCEEDED, StatusDetail::NONE,
-                             "Password derivation queue full");
-    }
-    Job job;
-    job.fn = [store, u = std::move(username), p = std::move(password), iterations]() {
+    return enqueue([store, u = std::move(username), p = std::move(password), iterations]() {
         return store->create_user(u, p, iterations);
-    };
-    *out_future = job.promise.get_future();
-    queue_.push_back(std::move(job));
-    cv_.notify_one();
-    return Status::Ok();
+    }, out_future);
 }
 
 Status PasswordDerivationQueue::enqueue_change_password(
@@ -428,6 +419,14 @@ Status PasswordDerivationQueue::enqueue_change_password(
     if (store == nullptr || out_future == nullptr) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid queue args");
     }
+    return enqueue([store, u = std::move(username), p = std::move(new_password), new_iterations]() {
+        return store->change_password(u, p, new_iterations);
+    }, out_future);
+}
+
+Status PasswordDerivationQueue::enqueue(std::function<Status()> derive, std::future<Status> *out_future) {
+    if (!derive || !out_future)
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Missing derivation job or result");
     std::lock_guard<std::mutex> lk(mu_);
     if (stop_) {
         return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "Derivation queue stopped");
@@ -437,9 +436,7 @@ Status PasswordDerivationQueue::enqueue_change_password(
                              "Password derivation queue full");
     }
     Job job;
-    job.fn = [store, u = std::move(username), p = std::move(new_password), new_iterations]() {
-        return store->change_password(u, p, new_iterations);
-    };
+    job.fn = std::move(derive);
     *out_future = job.promise.get_future();
     queue_.push_back(std::move(job));
     cv_.notify_one();
@@ -747,7 +744,15 @@ Status ScramClientSession::verify_server_final(const std::string &server_final) 
 ScramServerSession::ScramServerSession(const AuthUserStore &store,
                                        std::vector<std::uint8_t> tls_exporter,
                                        bool require_plus)
-    : store_(store),
+    : ScramServerSession(
+          [&store](const std::string &name, AuthUserRecord *record, bool *real) {
+              return store.challenge_for_user(name, record, real);
+          }, std::move(tls_exporter), require_plus) {}
+
+ScramServerSession::ScramServerSession(VerifierLookup lookup,
+                                       std::vector<std::uint8_t> tls_exporter,
+                                       bool require_plus)
+    : lookup_(std::move(lookup)),
       tls_exporter_(std::move(tls_exporter)),
       require_plus_(require_plus) {}
 
@@ -804,7 +809,10 @@ Status ScramServerSession::process_client_first(const std::string &client_first,
                              "Invalid or oversized username or nonce");
     }
 
-    Status st = store_.challenge_for_user(raw_user, &record_, &is_real_user_);
+    if (!lookup_) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Missing SCRAM verifier lookup");
+    }
+    Status st = lookup_(raw_user, &record_, &is_real_user_);
     if (!st.ok()) return st;
 
     std::array<std::uint8_t, 18> sn_bytes{};

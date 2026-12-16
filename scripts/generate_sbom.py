@@ -64,6 +64,14 @@ def get_dependencies() -> list[dict]:
             "scope": "test-only",
             "description": "C17 public ABI header verification in Gate C1",
         },
+        {
+            "id": "liburing",
+            "name": "liburing",
+            "version": "2.9",
+            "license": "MIT",
+            "scope": "optional",
+            "description": "Optional Linux io_uring async I/O backend (Gate C9)",
+        },
     ]
 
 

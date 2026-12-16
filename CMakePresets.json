@@ -152,6 +152,14 @@
       }
     },
     {
+      "name": "linux-clang-iouring",
+      "displayName": "Linux Clang + io_uring (Gate C9)",
+      "inherits": "linux-clang-debug",
+      "cacheVariables": {
+        "UGARIT_ENABLE_IO_URING": "ON"
+      }
+    },
+    {
       "name": "linux-clang-asan",
       "displayName": "Linux Clang ASan+UBSan",
       "inherits": "linux-clang-debug",
@@ -203,6 +211,7 @@
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release" },
     { "name": "linux-clang-openssl4", "configurePreset": "linux-clang-openssl4" },
     { "name": "linux-clang-pkcs11", "configurePreset": "linux-clang-pkcs11" },
+    { "name": "linux-clang-iouring", "configurePreset": "linux-clang-iouring" },
     { "name": "linux-clang-asan", "configurePreset": "linux-clang-asan" },
     { "name": "linux-clang-tsan", "configurePreset": "linux-clang-tsan" },
     { "name": "linux-clang-23", "configurePreset": "linux-clang-23" },
@@ -220,6 +229,7 @@
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-openssl4", "configurePreset": "linux-clang-openssl4", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-pkcs11", "configurePreset": "linux-clang-pkcs11", "output": { "outputOnFailure": true } },
+    { "name": "linux-clang-iouring", "configurePreset": "linux-clang-iouring", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-asan", "configurePreset": "linux-clang-asan", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-tsan", "configurePreset": "linux-clang-tsan", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-23", "configurePreset": "linux-clang-23", "output": { "outputOnFailure": true } },

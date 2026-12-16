@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 8.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 9.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -40,6 +40,7 @@ option(UGARIT_ENABLE_ASAN "Enable AddressSanitizer + UndefinedBehaviorSanitizer 
 option(UGARIT_ENABLE_TSAN "Enable ThreadSanitizer (Linux/Clang; mutually exclusive with ASan)" OFF)
 option(UGARIT_REQUIRE_OPENSSL4 "Require OpenSSL >= 4.0 at configure time (for linux-clang-openssl4)" OFF)
 option(UGARIT_ENABLE_PKCS11 "Enable PKCS#11 KEK wrap/unwrap support" OFF)
+option(UGARIT_ENABLE_IO_URING "Enable optional Linux io_uring async I/O backend (Gate C9)" OFF)
 option(UGARIT_STRICT_TOOLCHAIN_PINS "Fail Gate C1 pin check if any OCI digest or MSYS2 hash is missing" ON)
 option(UGARIT_BUILD_TESTS "Build and register Gate C1 conformance tests" ON)
 option(UGARIT_BUILD_FUZZERS "Build libFuzzer targets (requires Clang on Linux)" OFF)
@@ -87,11 +88,13 @@ endif()
 
 add_library(ugarit_framework STATIC
     src/c/abi_core.c
+    src/c/cpu_features.c
     src/c/platform_io.c
     src/c/crypto_openssl.c
     src/c/wire_frame.c
     src/cpp/status.cpp
     src/cpp/host_filesystem.cpp
+    src/cpp/iouring_filesystem.cpp
     src/cpp/fault_filesystem.cpp
     src/cpp/keystore.cpp
     src/cpp/keystore_pkcs11.cpp
@@ -147,6 +150,17 @@ if(UGARIT_ENABLE_PKCS11)
                 "UGARIT_ENABLE_PKCS11=ON on Linux requires SoftHSM2 (libsofthsm2.so) for linux-clang-pkcs11 CI.")
         endif()
     endif()
+endif()
+
+if(UGARIT_ENABLE_IO_URING)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "UGARIT_ENABLE_IO_URING=ON is only supported on Linux")
+    endif()
+    find_library(UGARIT_URING_LIB NAMES uring REQUIRED)
+    find_path(UGARIT_URING_INCLUDE_DIR NAMES liburing.h REQUIRED)
+    target_compile_definitions(ugarit_framework PRIVATE UGARIT_HAS_IO_URING=1)
+    target_include_directories(ugarit_framework PRIVATE ${UGARIT_URING_INCLUDE_DIR})
+    target_link_libraries(ugarit_framework PRIVATE ${UGARIT_URING_LIB})
 endif()
 
 target_compile_options(ugarit_framework PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
@@ -395,6 +409,16 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         NAME c8_sbom_gate_test
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_sbom.py --verify
     )
+
+    add_executable(c9_iouring_cpu_test tests/test_c9_iouring_cpu.cpp)
+    set_target_properties(c9_iouring_cpu_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c9_iouring_cpu_test PRIVATE ugarit_framework)
+    target_compile_options(c9_iouring_cpu_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    add_test(NAME c9_iouring_cpu_test COMMAND c9_iouring_cpu_test)
 endif()
 
 if(UGARIT_FRAMEWORK_BUILD_FUZZERS)

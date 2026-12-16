@@ -3,6 +3,7 @@
 #endif
 
 #include "ugarit/framework/ugarit_abi.h"
+#include "ugarit/framework/cpu_features.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -49,6 +50,16 @@ int main(void) {
 
     if (strcmp(ugarit_status_name(99), "UGARIT_ERR_UNKNOWN") != 0) {
         fprintf(stderr, "Unexpected unknown status name\n");
+        return 1;
+    }
+
+    ugarit_cpu_features_t cpu = {0};
+    if (ugarit_cpu_detect(&cpu) != UGARIT_OK) {
+        fprintf(stderr, "ugarit_cpu_detect failed\n");
+        return 1;
+    }
+    if (cpu.has_avx2 != 0U && cpu.osxsave_verified == 0U) {
+        fprintf(stderr, "AVX2 reported without OSXSAVE verification\n");
         return 1;
     }
 

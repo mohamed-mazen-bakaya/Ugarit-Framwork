@@ -10,7 +10,7 @@ Symbol Origin:
 Contents:
   jpg/
     - ugarit_framework_stacked_logo.jpg   (1:1 stacked emblem on matte obsidian)
-    - ugarit_framework_banner_16x9.jpg    (16:9 widescreen hero/README banner)
+    - ugarit_framework_banner_16x9.jpg    (16:9 two-row banner: Alpa + UGARIT / FRAMEWORK)
     - alpa_symbol_only.jpg                (1:1 pure Alpa symbol mark)
 
   svg/  (Adobe Illustrator 2026 & Figma ready — outlined UGARIT paths & named layers)
@@ -24,6 +24,8 @@ Contents:
   ai/   (Adobe Illustrator 2026 ready — pure vector PDF-compatible .ai with outlined UGARIT paths, OCG layers & gradients)
     - ugarit_framework_stacked_transparent.ai
     - ugarit_framework_stacked_dark_bg.ai
+    - ugarit_framework_horizontal_transparent.ai
+    - ugarit_framework_horizontal_dark_bg.ai
     - alpa_logo_icon.ai
 
 Color Palette:

@@ -1,44 +1,44 @@
-Ugarit Framework Brand Logo Package — v1
+Ugarit Framework Brand Logo Package — v2
 =========================================
 
-Symbol Origin:
-  Ugaritic Cuneiform Letter Alpa (U+10380, "ʾa")
-  Discovered at ancient Ugarit (Ras Shamra, near Latakia, Syria).
-  Authentic form: two horizontal triangular wedge heads nested tightly
-  together flowing into one continuous tapered shaft pointing right.
+Version 2 Highlights:
+  - Exact two-row geometric lockup: [Alpa  UGARIT] on Row 1, wide-tracked
+    gold FRAMEWORK centered symmetrically underneath both on Row 2.
+  - 100% font-independent vector outlines for BOTH "UGARIT" and "FRAMEWORK"
+    in every .svg and .ai file (zero missing font issues anywhere).
+  - High-resolution PNG (2x / 2560x840) and 95% JPG renders generated
+    directly from the exact v2 vector geometry.
 
 Contents:
-  jpg/
-    - ugarit_framework_stacked_logo.jpg   (1:1 stacked emblem on matte obsidian)
-    - ugarit_framework_banner_16x9.jpg    (16:9 two-row banner: Alpa + UGARIT / FRAMEWORK)
-    - alpa_symbol_only.jpg                (1:1 pure Alpa symbol mark)
+  svg/  (Adobe Illustrator 2026 & Figma ready — outlined paths & named layers)
+    - ugarit_framework_logo_dark.svg              (PRIMARY 1280x420 on #0E1116)
+    - ugarit_framework_logo_dark_transparent.svg  (1280x420 transparent, dark UI)
+    - ugarit_framework_logo_light_transparent.svg (1280x420 transparent, light UI)
+    - ugarit_framework_stacked_dark_bg.svg        (1024x1024 on #0E1116)
+    - ugarit_framework_stacked_transparent.svg    (1024x1024 transparent)
+    - alpa_logo_icon_rounded.svg                  (512x512 rounded app icon)
+    - alpa_logo_mark_transparent.svg              (512x512 pure Alpa mark)
 
-  svg/  (Adobe Illustrator 2026 & Figma ready — outlined UGARIT paths & named layers)
-    - ugarit_framework_stacked_transparent.svg
-    - ugarit_framework_stacked_dark_bg.svg
-    - ugarit_framework_horizontal_dark.svg
-    - ugarit_framework_horizontal_light.svg
-    - alpa_logo_mark_transparent.svg
-    - alpa_logo_icon_rounded.svg
-
-  ai/   (Adobe Illustrator 2026 ready — pure vector PDF-compatible .ai with outlined UGARIT paths, OCG layers & gradients)
-    - ugarit_framework_stacked_transparent.ai
+  ai/   (Adobe Illustrator 2026 ready — pure vector PDF-compatible .ai)
+    - ugarit_framework_logo_dark.ai
+    - ugarit_framework_logo_transparent.ai
     - ugarit_framework_stacked_dark_bg.ai
-    - ugarit_framework_horizontal_transparent.ai
-    - ugarit_framework_horizontal_dark_bg.ai
+    - ugarit_framework_stacked_transparent.ai
     - alpa_logo_icon.ai
+
+  png/
+    - ugarit_framework_logo_dark.png              (2560x840)
+    - ugarit_framework_logo_dark_transparent.png  (2560x840 transparent)
+    - alpa_logo_icon_rounded.png                  (1024x1024 transparent)
+
+  jpg/
+    - ugarit_framework_logo_dark.jpg              (2560x840)
+    - ugarit_framework_logo_light.jpg             (2560x840)
+    - ugarit_framework_stacked_dark.jpg           (1024x1024)
 
 Color Palette:
   - Matte Obsidian Canvas : #0E1116
-  - Icon Tile Gradient    : #1A202C -> #0B0E14
   - Burnished Gold Upper  : #FFF2C2 -> #FBE094 -> #D99B38
   - Deep Bronze Lower     : #B87A20 -> #7A490C
-  - Ivory Wordmark        : #F8FAFC
-  - Gold Sub-label        : #F5C96B
-
-Usage Notes:
-  - Adobe Illustrator 2026: Open any file in ai/ or svg/ directly. The UGARIT
-    wordmark is converted to custom architectural vector outlines (no missing
-    font issues), and all layers (Background, Icon Tile, Alpa Mark, Wordmark)
-    remain 100% editable.
-  - Figma: Drag and drop any file from svg/ directly onto your canvas.
+  - Ivory Wordmark        : #F8FAFC (Light UI: #0F172A)
+  - Gold Sub-label        : #F5C96B (Light UI: #9A6518)

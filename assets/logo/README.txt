@@ -6,14 +6,14 @@ Version 2 Highlights:
     gold FRAMEWORK centered symmetrically underneath both on Row 2.
   - 100% font-independent vector outlines for BOTH "UGARIT" and "FRAMEWORK"
     in every .svg and .ai file (zero missing font issues anywhere).
-  - High-resolution PNG (2x / 2560x840) and 95% JPG renders generated
+  - High-resolution PNG (2x / 1976x568) and 95% JPG renders generated
     directly from the exact v2 vector geometry.
 
 Contents:
   svg/  (Adobe Illustrator 2026 & Figma ready — outlined paths & named layers)
-    - ugarit_framework_logo_dark.svg              (PRIMARY 1280x420 on #0E1116)
-    - ugarit_framework_logo_dark_transparent.svg  (1280x420 transparent, dark UI)
-    - ugarit_framework_logo_light_transparent.svg (1280x420 transparent, light UI)
+    - ugarit_framework_logo_dark.svg              (PRIMARY 988x284 on #0E1116)
+    - ugarit_framework_logo_dark_transparent.svg  (988x284 transparent, dark UI)
+    - ugarit_framework_logo_light_transparent.svg (988x284 transparent, light UI)
     - ugarit_framework_stacked_dark_bg.svg        (1024x1024 on #0E1116)
     - ugarit_framework_stacked_transparent.svg    (1024x1024 transparent)
     - alpa_logo_icon_rounded.svg                  (512x512 rounded app icon)
@@ -27,13 +27,13 @@ Contents:
     - alpa_logo_icon.ai
 
   png/
-    - ugarit_framework_logo_dark.png              (2560x840)
-    - ugarit_framework_logo_dark_transparent.png  (2560x840 transparent)
+    - ugarit_framework_logo_dark.png              (1976x568)
+    - ugarit_framework_logo_dark_transparent.png  (1976x568 transparent)
     - alpa_logo_icon_rounded.png                  (1024x1024 transparent)
 
   jpg/
-    - ugarit_framework_logo_dark.jpg              (2560x840)
-    - ugarit_framework_logo_light.jpg             (2560x840)
+    - ugarit_framework_logo_dark.jpg              (1976x568)
+    - ugarit_framework_logo_light.jpg             (1976x568)
     - ugarit_framework_stacked_dark.jpg           (1024x1024)
 
 Color Palette:

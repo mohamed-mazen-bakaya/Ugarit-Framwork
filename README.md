@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/svg/ugarit_framework_logo_dark.svg" alt="Ugarit Framework" width="580" />
+  <img src="assets/logo/svg/ugarit_framework_logo_dark.svg" alt="Ugarit Framework" width="520" />
 </p>
 
 # Ugarit-Framwork (Clean Version 1)

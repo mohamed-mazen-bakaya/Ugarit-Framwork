@@ -1,5 +1,5 @@
-IBS-Ugarit Framework Brand Logo Package — v1
-=============================================
+Ugarit Framework Brand Logo Package — v1
+=========================================
 
 Symbol Origin:
   Ugaritic Cuneiform Letter Alpa (U+10380, "ʾa")
@@ -9,21 +9,21 @@ Symbol Origin:
 
 Contents:
   jpg/
-    - ibs_ugarit_framework_stacked_logo.jpg   (1:1 stacked emblem on matte obsidian)
-    - ibs_ugarit_framework_banner_16x9.jpg    (16:9 widescreen hero/README banner)
-    - alpa_symbol_only.jpg                    (1:1 pure Alpa symbol mark)
+    - ugarit_framework_stacked_logo.jpg   (1:1 stacked emblem on matte obsidian)
+    - ugarit_framework_banner_16x9.jpg    (16:9 widescreen hero/README banner)
+    - alpa_symbol_only.jpg                (1:1 pure Alpa symbol mark)
 
-  svg/  (Adobe Illustrator 2026 & Figma ready — named vector layers)
-    - ibs_ugarit_framework_stacked_transparent.svg
-    - ibs_ugarit_framework_stacked_dark_bg.svg
-    - ibs_ugarit_framework_horizontal_dark.svg
-    - ibs_ugarit_framework_horizontal_light.svg
+  svg/  (Adobe Illustrator 2026 & Figma ready — outlined UGARIT paths & named layers)
+    - ugarit_framework_stacked_transparent.svg
+    - ugarit_framework_stacked_dark_bg.svg
+    - ugarit_framework_horizontal_dark.svg
+    - ugarit_framework_horizontal_light.svg
     - alpa_logo_mark_transparent.svg
     - alpa_logo_icon_rounded.svg
 
-  ai/   (Adobe Illustrator 2026 ready — pure vector PDF-compatible .ai with OCG layers & gradients)
-    - ibs_ugarit_framework_stacked_transparent.ai
-    - ibs_ugarit_framework_stacked_dark_bg.ai
+  ai/   (Adobe Illustrator 2026 ready — pure vector PDF-compatible .ai with outlined UGARIT paths, OCG layers & gradients)
+    - ugarit_framework_stacked_transparent.ai
+    - ugarit_framework_stacked_dark_bg.ai
     - alpa_logo_icon.ai
 
 Color Palette:
@@ -35,7 +35,8 @@ Color Palette:
   - Gold Sub-label        : #F5C96B
 
 Usage Notes:
-  - Adobe Illustrator 2026: Open any file in ai/ or svg/ directly. All paths,
-    linear gradients, and layers (Background, Icon Tile, Alpa Mark, Wordmark)
-    remain 100% editable vectors.
+  - Adobe Illustrator 2026: Open any file in ai/ or svg/ directly. The UGARIT
+    wordmark is converted to custom architectural vector outlines (no missing
+    font issues), and all layers (Background, Icon Tile, Alpa Mark, Wordmark)
+    remain 100% editable.
   - Figma: Drag and drop any file from svg/ directly onto your canvas.

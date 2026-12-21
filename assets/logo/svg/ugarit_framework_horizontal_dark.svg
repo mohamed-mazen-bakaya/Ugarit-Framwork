@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 320" width="1480" height="320">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
   <defs>
     <linearGradient id="tile-bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1A202C" />
@@ -40,8 +40,15 @@
   </g>
 
   <g id="wordmark">
-    <text x="336" y="190" fill="#F8FAFC" font-family="Segoe UI, Inter, Helvetica Neue, Arial, sans-serif" font-size="92" font-weight="700" letter-spacing="10">IBS-UGARIT</text>
-    <rect x="1008" y="112" width="420" height="96" rx="20" fill="#D99B38" fill-opacity="0.14" stroke="#D99B38" stroke-opacity="1" stroke-width="3" />
-    <text x="1222" y="176" text-anchor="middle" fill="#FBE094" font-family="Consolas, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="42" font-weight="700" letter-spacing="8">FRAMEWORK</text>
+    <g id="ugarit-wordmark" transform="translate(336.00 119.00) scale(0.8200)" fill="#F8FAFC" fill-rule="evenodd">
+      <path d="M0.00 0.00 L13.00 0.00 L13.00 62.00 C13.00 75.81 24.19 87.00 38.00 87.00 C51.81 87.00 63.00 75.81 63.00 62.00 L63.00 0.00 L76.00 0.00 L76.00 62.00 C76.00 82.99 58.99 100.00 38.00 100.00 C17.01 100.00 0.00 82.99 0.00 62.00 Z" />
+      <path d="M178.00 0.00 L144.00 0.00 C121.91 0.00 104.00 17.91 104.00 40.00 L104.00 60.00 C104.00 82.09 121.91 100.00 144.00 100.00 C166.09 100.00 184.00 82.09 184.00 60.00 L184.00 47.00 L148.00 47.00 L148.00 60.00 L171.00 60.00 C171.00 74.91 158.91 87.00 144.00 87.00 C129.09 87.00 117.00 74.91 117.00 60.00 L117.00 40.00 C117.00 25.09 129.09 13.00 144.00 13.00 L178.00 13.00 Z" />
+      <path d="M247.00 0.00 L259.00 0.00 L294.00 100.00 L280.00 100.00 L271.50 75.00 L234.50 75.00 L226.00 100.00 L212.00 100.00 Z M253.00 18.00 L238.50 62.00 L267.50 62.00 Z" />
+      <path d="M322.00 0.00 L369.00 0.00 C385.02 0.00 398.00 12.98 398.00 29.00 C398.00 45.02 385.02 58.00 369.00 58.00 L374.00 58.00 L398.00 100.00 L383.00 100.00 L360.00 58.00 L335.00 58.00 L335.00 100.00 L322.00 100.00 Z M335.00 13.00 L369.00 13.00 C377.84 13.00 385.00 20.16 385.00 29.00 C385.00 37.84 377.84 45.00 369.00 45.00 L335.00 45.00 Z" />
+      <path d="M426.00 0.00 L439.00 0.00 L439.00 100.00 L426.00 100.00 Z" />
+      <path d="M467.00 0.00 L543.00 0.00 L543.00 13.00 L511.50 13.00 L511.50 100.00 L498.50 100.00 L498.50 13.00 L467.00 13.00 Z" />
+    </g>
+    <rect x="824" y="114" width="408" height="92" rx="20" fill="#D99B38" fill-opacity="0.14" stroke="#D99B38" stroke-opacity="1" stroke-width="3" />
+    <text x="1032" y="175" text-anchor="middle" fill="#FBE094" font-family="Segoe UI, Inter, Helvetica Neue, Arial, sans-serif" font-size="38" font-weight="600" letter-spacing="8">FRAMEWORK</text>
   </g>
 </svg>

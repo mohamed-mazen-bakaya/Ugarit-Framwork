@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/jpg/ibs_ugarit_framework_stacked_logo.jpg" alt="IBS-Ugarit Framework" width="260" />
+</p>
+
 # Ugarit-Framwork (Clean Version 1)
 
 Core OS, cryptography, WAL/recovery, BackupStore, MVCC, and TLS 1.3 kernel for Ugarit.

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1A202C" />
+      <stop offset="100%" stop-color="#0B0E14" />
+    </linearGradient>
+    <linearGradient id="gold-highlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFF6D6" />
+      <stop offset="100%" stop-color="#F7D78C" />
+    </linearGradient>
+    <linearGradient id="gold-upper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2C2" />
+      <stop offset="35%" stop-color="#FBE094" />
+      <stop offset="100%" stop-color="#D99B38" />
+    </linearGradient>
+    <linearGradient id="gold-warm" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D99B38" />
+      <stop offset="100%" stop-color="#A66E1A" />
+    </linearGradient>
+    <linearGradient id="gold-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B87A20" />
+      <stop offset="100%" stop-color="#7A490C" />
+    </linearGradient>
+  </defs>
+
+  <g id="background">
+    <rect width="1024" height="1024" fill="#0E1116" />
+  </g>
+
+  <g id="icon-tile">
+    <rect x="282" y="108" width="460" height="460" rx="108" fill="url(#tile-bg)" />
+    <rect x="283.25" y="109.25" width="457.5" height="457.5" rx="106.75" fill="none" stroke="#F7D78C" stroke-opacity="0.24" stroke-width="2.5" />
+  </g>
+
+  <g id="alpa-mark" transform="translate(512 338) scale(0.76) translate(-256 -256)">
+    <polygon points="52,168 116,256 88,256" fill="url(#gold-highlight)" />
+    <polygon points="52,168 186,256 116,256" fill="url(#gold-upper)" />
+    <polygon points="52,344 116,256 88,256" fill="url(#gold-warm)" />
+    <polygon points="52,344 186,256 116,256" fill="url(#gold-deep)" />
+    <polygon points="144,168 208,256 180,256" fill="url(#gold-highlight)" />
+    <polygon points="144,168 252,238 464,256 208,256" fill="url(#gold-upper)" />
+    <polygon points="144,344 208,256 180,256" fill="url(#gold-warm)" />
+    <polygon points="144,344 252,274 464,256 208,256" fill="url(#gold-deep)" />
+  </g>
+
+  <g id="wordmark" text-anchor="middle">
+    <text x="519" y="724" fill="#F8FAFC" font-family="Segoe UI, Inter, Helvetica Neue, Arial, sans-serif" font-size="88" font-weight="700" letter-spacing="14">IBS-UGARIT</text>
+    <text x="521" y="822" fill="#F5C96B" font-family="Consolas, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="42" font-weight="700" letter-spacing="18">FRAMEWORK</text>
+  </g>
+</svg>

@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-10.0.0-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-10.0.0",
+  "name": "Ugarit-Framwork-11.0.0-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-11.0.0",
   "creationInfo": {
     "created": "2026-12-12T10:00:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "10.0.0",
+      "versionInfo": "11.0.0",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",
@@ -200,6 +200,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-ae747774055b11c6",
+      "fileName": "include/ugarit/framework/lock_manager.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ba1185360ad74427cd7f29bdbb7b360eb46cd09321a0b0f9357d4965fe0553d3"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-3b0ba7562e0033e5",
       "fileName": "include/ugarit/framework/manifest.hpp",
       "checksums": [
@@ -217,7 +229,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "19a3213e8700983e053b8f2ad661ecd735e5d02021420d37bf56e5c7656606a3"
+          "checksumValue": "bc9401543524e3c5038bcfef4ac79c005db78630af00cb3529697cbeda49398b"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -253,7 +265,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "bcf95ac6aaa5d9261ab0aff94e401f4c67de82887a659e3048ad359cccdc186d"
+          "checksumValue": "bf1325f9abe56312e60441a80666be107b99cab234487ffa657c6c8b8a0cb20e"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -476,6 +488,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-9f2674156f51f90a",
+      "fileName": "src/cpp/lock_manager.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "58e3c183e863b74b150c1960fac64a40d5eeab2e38ab765cbe9e6ac2155077d3"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-d946849e4a424ab7",
       "fileName": "src/cpp/manifest.cpp",
       "checksums": [
@@ -493,7 +517,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "22a43fd7fc6bfd87da41480850d6897269a140122b4a97c11d28c3b446ac11cc"
+          "checksumValue": "f8eff673e3a69be860def1f3c9f1e6ff6a2a368cb3c66ad28c47c61f42e725f1"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -505,7 +529,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8fbdb2a1a9c1dc09bd5f5a147e4f9a80eeb7d89e98548343a46912f8b6bcd92d"
+          "checksumValue": "0c8cb6944a3828537655daf69dfe4b16ddb3769710e4523f81b1bc9a3fe4fc17"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -604,6 +628,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-ef53b1950bab4260"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-ae747774055b11c6"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
@@ -719,6 +748,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-96de11d24488cc92"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-9f2674156f51f90a"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

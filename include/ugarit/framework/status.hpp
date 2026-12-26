@@ -19,7 +19,9 @@ enum class StatusDetail : std::uint32_t {
     KEY_NOT_FOUND = 5,
     KCV_MISMATCH = 6,
     KEK_UNAVAILABLE = 7,
-    OUTCOME_UNKNOWN = 8
+    OUTCOME_UNKNOWN = 8,
+    LOCK_TIMEOUT = 9,
+    DEADLOCK = 10
 };
 
 [[nodiscard]] std::string_view status_detail_name(StatusDetail detail) noexcept;

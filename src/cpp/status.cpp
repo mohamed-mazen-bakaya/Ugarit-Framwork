@@ -22,6 +22,10 @@ std::string_view status_detail_name(StatusDetail detail) noexcept {
             return "KEK_UNAVAILABLE";
         case StatusDetail::OUTCOME_UNKNOWN:
             return "OUTCOME_UNKNOWN";
+        case StatusDetail::LOCK_TIMEOUT:
+            return "LOCK_TIMEOUT";
+        case StatusDetail::DEADLOCK:
+            return "DEADLOCK";
     }
     return "UNKNOWN_DETAIL";
 }

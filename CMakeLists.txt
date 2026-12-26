@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 10.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 11.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -102,6 +102,7 @@ add_library(ugarit_framework STATIC
     src/cpp/wal.cpp
     src/cpp/checkpoint.cpp
     src/cpp/backup_store.cpp
+    src/cpp/lock_manager.cpp
     src/cpp/mvcc.cpp
     src/cpp/catalog.cpp
     src/cpp/auth.cpp

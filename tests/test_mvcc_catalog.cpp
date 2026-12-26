@@ -663,9 +663,255 @@ void test_index_key_no_collision_and_ordered_types() {
     }
 }
 
+LockManager::Clock::time_point in_ms(int ms) {
+    return LockManager::Clock::now() + std::chrono::milliseconds(ms);
+}
+
+// Returns when that many transactions wait.
+void await_waiters(const MvccStore &store, std::size_t count) {
+    const auto end = in_ms(10000);
+    for (;;) {
+        std::size_t waiting = 0;
+        for (const auto &lock : store.locks(1000)) waiting += lock.granted ? 0U : 1U;
+        if (waiting == count) return;
+        UGARIT_CHECK(LockManager::Clock::now() < end);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+void test_waiting_for_locks() {
+    std::cout << "[C6] test_waiting_for_locks\n";
+    MvccStore store;
+    MvccTransaction a;
+    MvccTransaction b;
+    UGARIT_CHECK(store.begin(&a).ok());
+    a.set_owner("anna");
+    UGARIT_CHECK(store.put(a, "k", to_bytes("1")).ok());
+
+    // The time ends.
+    UGARIT_CHECK(store.begin(&b).ok());
+    UGARIT_CHECK(store.put(b, "k", to_bytes("2")).code == UGARIT_ERR_WRITE_BUSY);
+    UGARIT_CHECK(b.conflict() && b.conflict()->key == "k" && b.conflict()->mode == LockMode::EXCLUSIVE);
+    const LockConflict conflict = *b.conflict();
+    auto status = MvccStore::wait_for(b, conflict, in_ms(30));
+    UGARIT_CHECK(status.code == UGARIT_ERR_WRITE_BUSY && status.detail == StatusDetail::LOCK_TIMEOUT);
+
+    // The caller ends it.
+    int asked = 0;
+    status = MvccStore::wait_for(b, conflict, LockManager::Clock::time_point::max(), [&] {
+        return ++asked < 3 ? Status::Ok() : Status::Error(UGARIT_ERR_LIMIT_EXCEEDED, StatusDetail::NONE, "stop");
+    });
+    UGARIT_CHECK(status.code == UGARIT_ERR_LIMIT_EXCEEDED && asked == 3);
+    UGARIT_CHECK(store.locks(10).size() == 1U && store.locks(10)[0].owner == "anna");
+
+    // The holder commits. The waiter has the lock, but needs a new snapshot.
+    std::thread waiter([&] {
+        UGARIT_CHECK(MvccStore::wait_for(b, conflict, in_ms(10000)).ok());
+    });
+    await_waiters(store, 1);
+    UGARIT_CHECK(store.commit(a).ok());
+    waiter.join();
+    UGARIT_CHECK(store.put(b, "k", to_bytes("2")).code == UGARIT_ERR_STALE_SNAPSHOT);
+    UGARIT_CHECK(store.refresh(b).ok());
+    UGARIT_CHECK(store.put(b, "k", to_bytes("2")).ok());
+    UGARIT_CHECK(!store.refresh(b).ok());
+    UGARIT_CHECK(store.commit(b).ok());
+    UGARIT_CHECK(store.locks(10).empty());
+}
+
+void test_lock_modes() {
+    std::cout << "[C6] test_lock_modes\n";
+    MvccStore store;
+    MvccTransaction a;
+    MvccTransaction b;
+    UGARIT_CHECK(store.begin(&a).ok() && store.put(a, "t", to_bytes("1")).ok() && store.commit(a).ok());
+    const LockMode modes[] = {LockMode::GUARD, LockMode::SHARE, LockMode::EXCLUSIVE};
+    for (const auto held : modes) {
+        for (const auto wanted : modes) {
+            UGARIT_CHECK(store.begin(&a).ok() && store.begin(&b).ok());
+            UGARIT_CHECK(store.lock_key(a, "t", held).ok() && store.lock_key(a, "t", held).ok());
+            const bool together = held == wanted && held != LockMode::EXCLUSIVE;
+            UGARIT_CHECK(store.lock_key(b, "t", wanted).ok() == together);
+            store.abort(a);
+            UGARIT_CHECK(store.lock_key(b, "t", wanted).ok());
+            store.abort(b);
+        }
+    }
+
+    // One transaction holds several modes, and a reader never waits.
+    UGARIT_CHECK(store.begin(&a).ok() && store.begin(&b).ok());
+    for (const auto mode : modes) UGARIT_CHECK(store.lock_key(a, "t", mode).ok());
+    bool found = false;
+    std::vector<std::uint8_t> value;
+    UGARIT_CHECK(store.get(b, "t", &found, &value).ok() && found);
+    store.abort(a);
+    store.abort(b);
+    UGARIT_CHECK(store.locks(10).empty());
+
+    // Waiters get the lock in the order in which they came.
+    UGARIT_CHECK(store.begin(&a).ok() && store.lock_key(a, "t", LockMode::SHARE).ok());
+    std::mutex mu;
+    std::vector<int> order;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i) {
+        threads.emplace_back([&, i] {
+            MvccTransaction tx;
+            UGARIT_CHECK(store.begin(&tx).ok());
+            UGARIT_CHECK(MvccStore::wait_for(tx, {"t", LockMode::EXCLUSIVE}, in_ms(10000)).ok());
+            const std::lock_guard lk(mu);
+            order.push_back(i);
+        });
+        await_waiters(store, static_cast<std::size_t>(i) + 1U);
+    }
+    // A new reader of the lock does not pass those that wait.
+    UGARIT_CHECK(store.begin(&b).ok() && store.lock_key(b, "t", LockMode::SHARE).code == UGARIT_ERR_WRITE_BUSY);
+    store.abort(a);
+    for (auto &thread : threads) thread.join();
+    UGARIT_CHECK((order == std::vector<int>{0, 1, 2, 3}));
+    UGARIT_CHECK(store.lock_key(b, "t", LockMode::SHARE).ok());
+}
+
+void test_deadlocks() {
+    std::cout << "[C6] test_deadlocks\n";
+    for (const std::size_t count : {2U, 5U}) {
+        MvccStore store;
+        std::vector<MvccTransaction> txs(count);
+        const auto key = [&](std::size_t i) { return "k" + std::to_string(i % count); };
+        for (std::size_t i = 0; i < count; ++i) {
+            UGARIT_CHECK(store.begin(&txs[i]).ok() && store.put(txs[i], key(i), to_bytes("x")).ok());
+        }
+        // Each waits for the next one. The last closes the circle and is refused at once.
+        std::vector<std::thread> threads;
+        for (std::size_t i = 0; i + 1U < count; ++i) {
+            threads.emplace_back([&, i] {
+                UGARIT_CHECK(MvccStore::wait_for(txs[i], {key(i + 1U), LockMode::EXCLUSIVE}, in_ms(10000)).ok());
+                store.abort(txs[i]);
+            });
+        }
+        await_waiters(store, count - 1U);
+        const auto status = MvccStore::wait_for(txs.back(), {key(count), LockMode::EXCLUSIVE}, in_ms(10000));
+        UGARIT_CHECK(status.code == UGARIT_ERR_WRITE_BUSY && status.detail == StatusDetail::DEADLOCK);
+        store.abort(txs.back());
+        for (auto &thread : threads) thread.join();
+        UGARIT_CHECK(store.locks(10).empty());
+    }
+
+    // Two that share a lock and both want to write.
+    MvccStore store;
+    MvccTransaction a;
+    MvccTransaction b;
+    UGARIT_CHECK(store.begin(&a).ok() && store.begin(&b).ok());
+    UGARIT_CHECK(store.lock_key(a, "k", LockMode::GUARD).ok() && store.lock_key(b, "k", LockMode::GUARD).ok());
+    std::thread waiter([&] { UGARIT_CHECK(MvccStore::wait_for(a, {"k", LockMode::EXCLUSIVE}, in_ms(10000)).ok()); });
+    await_waiters(store, 1);
+    UGARIT_CHECK(MvccStore::wait_for(b, {"k", LockMode::EXCLUSIVE}, in_ms(10000)).detail == StatusDetail::DEADLOCK);
+    store.abort(b);
+    waiter.join();
+}
+
+void test_savepoints() {
+    std::cout << "[C6] test_savepoints\n";
+    MvccStore store;
+    MvccTransaction tx;
+    MvccTransaction other;
+    UGARIT_CHECK(store.begin(&tx).ok() && store.put(tx, "a", to_bytes("0")).ok() && store.put(tx, "g", to_bytes("0")).ok());
+    UGARIT_CHECK(store.commit(tx).ok());
+    const auto read = [&](const char *key) {
+        bool found = false;
+        std::vector<std::uint8_t> value;
+        UGARIT_CHECK(store.get(tx, key, &found, &value).ok());
+        return found ? from_bytes(value) : std::string("-");
+    };
+    UGARIT_CHECK(store.begin(&tx).ok() && store.begin(&other).ok());
+    UGARIT_CHECK(store.put(tx, "a", to_bytes("1")).ok());
+    std::size_t first = 9;
+    std::size_t second = 9;
+    UGARIT_CHECK(store.set_savepoint(tx, &first).ok() && first == 0U);
+    UGARIT_CHECK(store.put(tx, "a", to_bytes("2")).ok() && store.put(tx, "b", to_bytes("2")).ok());
+    UGARIT_CHECK(store.guard_key(tx, "g").ok());
+    UGARIT_CHECK(store.set_savepoint(tx, &second).ok() && second == 1U);
+    UGARIT_CHECK(store.del(tx, "a").ok() && store.put(tx, "b", to_bytes("3")).ok() && store.put(tx, "c", to_bytes("3")).ok());
+
+    UGARIT_CHECK(store.rollback_to_savepoint(tx, second).ok());
+    UGARIT_CHECK(read("a") == "2" && read("b") == "2" && read("c") == "-");
+    UGARIT_CHECK(store.put(other, "c", to_bytes("o")).ok()); // Its lock was given back
+    UGARIT_CHECK(store.put(other, "b", to_bytes("o")).code == UGARIT_ERR_WRITE_BUSY);
+
+    UGARIT_CHECK(store.rollback_to_savepoint(tx, first).ok());
+    UGARIT_CHECK(read("a") == "1" && read("b") == "-");
+    UGARIT_CHECK(store.put(other, "b", to_bytes("o")).ok() && store.put(other, "g", to_bytes("o")).ok());
+    UGARIT_CHECK(store.put(other, "a", to_bytes("o")).code == UGARIT_ERR_WRITE_BUSY);
+    UGARIT_CHECK(!store.rollback_to_savepoint(tx, second).ok());
+    // The same savepoint again
+    UGARIT_CHECK(store.put(tx, "a", to_bytes("4")).ok() && store.rollback_to_savepoint(tx, first).ok() && read("a") == "1");
+    UGARIT_CHECK(store.release_savepoint(tx, first).ok() && !store.rollback_to_savepoint(tx, first).ok());
+    store.abort(other);
+    UGARIT_CHECK(store.commit(tx).ok());
+    UGARIT_CHECK(store.begin(&tx).ok() && read("a") == "1" && read("b") == "-");
+}
+
+// Every thread adds 1 to random keys, waits for locks and starts again after a deadlock.
+void test_waiting_stress() {
+    std::cout << "[C6] test_waiting_stress\n";
+    MvccStore store;
+    constexpr int kThreads = 8;
+    constexpr int kRounds = 150;
+    constexpr unsigned kKeys = 5;
+    MvccTransaction init;
+    UGARIT_CHECK(store.begin(&init).ok());
+    for (unsigned k = 0; k < kKeys; ++k) UGARIT_CHECK(store.put(init, "n" + std::to_string(k), to_bytes("0")).ok());
+    UGARIT_CHECK(store.commit(init).ok());
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            unsigned seed = static_cast<unsigned>(t) * 7919U + 1U;
+            const auto random = [&] { return (seed = seed * 1103515245U + 12345U) >> 16U; };
+            for (int round = 0; round < kRounds;) {
+                MvccTransaction tx;
+                UGARIT_CHECK(store.begin(&tx).ok());
+                const unsigned from = random() % kKeys;
+                const unsigned to = (from + 1U + random() % (kKeys - 1U)) % kKeys;
+                bool ok = true;
+                for (const auto k : {from, to}) {
+                    const auto status = MvccStore::wait_for(tx, {"n" + std::to_string(k), LockMode::EXCLUSIVE}, in_ms(20000));
+                    if (status.ok()) continue;
+                    UGARIT_CHECK(status.detail == StatusDetail::DEADLOCK);
+                    ok = false;
+                    break;
+                }
+                if (!ok) continue;
+                UGARIT_CHECK(store.refresh(tx).ok());
+                for (const auto k : {from, to}) {
+                    const auto name = "n" + std::to_string(k);
+                    bool found = false;
+                    std::vector<std::uint8_t> value;
+                    UGARIT_CHECK(store.get(tx, name, &found, &value).ok() && found);
+                    UGARIT_CHECK(store.put(tx, name, to_bytes(std::to_string(std::stoi(from_bytes(value)) + 1))).ok());
+                }
+                UGARIT_CHECK(store.commit(tx).ok());
+                ++round;
+            }
+        });
+    }
+    for (auto &thread : threads) thread.join();
+    UGARIT_CHECK(store.locks(10).empty());
+    MvccTransaction tx;
+    UGARIT_CHECK(store.begin(&tx).ok());
+    int sum = 0;
+    std::vector<MvccRow> rows;
+    UGARIT_CHECK(store.scan_prefix(tx, "n", &rows).ok());
+    for (const auto &row : rows) sum += std::stoi(from_bytes(row.value));
+    UGARIT_CHECK(sum == kThreads * kRounds * 2);
+}
+
 } // namespace
 
 int main() {
+    test_waiting_for_locks();
+    test_lock_modes();
+    test_deadlocks();
+    test_savepoints();
+    test_waiting_stress();
     test_snapshot_isolation_and_no_phantoms();
     test_paged_scan_reuses_result_buffer();
     test_first_updater_wins_and_write_skew();

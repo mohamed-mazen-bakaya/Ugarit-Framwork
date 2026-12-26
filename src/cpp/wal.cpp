@@ -1330,7 +1330,26 @@ Status WalEngine::rotate_active_key(std::uint32_t *out_new_key_id) {
 
 Status WalEngine::seal_active_segment() {
     std::lock_guard<std::mutex> lk(mu_);
+    if (open_ && !poisoned_ && last_lsn_ < active_seg_base_lsn_) {
+        return Status::Ok();
+    }
     return seal_active_segment_locked();
+}
+
+Status WalEngine::forget_sealed_segments(std::uint64_t last_seg_num) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!open_ || poisoned_) {
+        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "WAL not open");
+    }
+    Manifest next_m = manifest_;
+    const auto removed = std::erase_if(next_m.sealed_segments, [&](const SealedSegmentInfo &s) {
+        return s.seg_num <= last_seg_num && s.end_lsn <= next_m.checkpoint_lsn;
+    });
+    if (removed == 0U) return Status::Ok();
+    Status st = ManifestStore::publish(fs_, data_dir_, next_m);
+    if (!st.ok()) return st;
+    manifest_ = std::move(next_m);
+    return Status::Ok();
 }
 
 Status WalEngine::seal_active_segment_locked() {

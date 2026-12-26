@@ -117,7 +117,10 @@ public:
 
     [[nodiscard]] Status write_attestation_batch();
     [[nodiscard]] Status rotate_active_key(std::uint32_t *out_new_key_id = nullptr);
+    // Does nothing if the segment has no records.
     [[nodiscard]] Status seal_active_segment();
+    // Takes sealed segments up to this number, whose files are gone, out of the manifest.
+    [[nodiscard]] Status forget_sealed_segments(std::uint64_t last_seg_num);
     [[nodiscard]] Status record_checkpoint(
         std::uint64_t checkpoint_lsn,
         const std::string &checkpoint_sha256 = {});

@@ -299,14 +299,21 @@ Status CheckpointStore::load_checkpoint(FileSystem &fs,
                                         const std::string &data_dir,
                                         CheckpointMeta *out_meta,
                                         std::vector<std::uint8_t> *out_payload) {
+    Manifest manifest;
+    Status st = ManifestStore::load(&fs, data_dir, &manifest);
+    if (!st.ok()) return st;
+    return load_checkpoint(fs, data_dir, manifest, out_meta, out_payload);
+}
+
+Status CheckpointStore::load_checkpoint(FileSystem &fs,
+                                        const std::string &data_dir,
+                                        const Manifest &manifest,
+                                        CheckpointMeta *out_meta,
+                                        std::vector<std::uint8_t> *out_payload) {
     if (out_payload == nullptr) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE,
                              "out_payload must not be null");
     }
-    Manifest manifest;
-    Status st = ManifestStore::load(&fs, data_dir, &manifest);
-    if (!st.ok()) return st;
-
     if (manifest.checkpoint_lsn == 0) {
         return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE,
                              "No checkpoint recorded in manifest");
@@ -315,7 +322,7 @@ Status CheckpointStore::load_checkpoint(FileSystem &fs,
     std::string filename = format_checkpoint_filename(manifest.generation_id, manifest.checkpoint_lsn);
     std::string path = join_path(data_dir, filename);
     std::vector<std::uint8_t> data;
-    st = read_all_file(fs, path, &data);
+    Status st = read_all_file(fs, path, &data);
     if (!st.ok()) return st;
 
     std::string actual_sha;

@@ -1,6 +1,7 @@
 #include "ugarit/framework/mvcc.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstring>
 #include <unordered_set>
@@ -95,6 +96,17 @@ bool decode_wal_del(const std::vector<std::uint8_t> &body, std::string *out_key)
     if (body.size() != 4U + static_cast<std::size_t>(klen)) return false;
     out_key->assign(reinterpret_cast<const char *>(body.data() + 4U), klen);
     return true;
+}
+
+// Microseconds since 1970 (UTC), little endian. A restore up to a point in time reads them.
+std::vector<std::uint8_t> encode_commit_time() {
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    std::vector<std::uint8_t> out(8U);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(now) >> (8U * i));
+    }
+    return out;
 }
 
 } // namespace
@@ -488,7 +500,7 @@ Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
                 batch.push_back(WalRecordInput{WalRecordType::PUT, tx.tx_id_, 0U, encode_wal_put(k, pw.value)});
             }
         }
-        batch.push_back(WalRecordInput{WalRecordType::COMMIT, tx.tx_id_, 0U, {}});
+        batch.push_back(WalRecordInput{WalRecordType::COMMIT, tx.tx_id_, 0U, encode_commit_time()});
 
         Status wst = wal_ptr->append_batch(batch, &wal_lsn);
         if (!wst.ok()) {

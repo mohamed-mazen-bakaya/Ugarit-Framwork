@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,12 @@ struct RestoreOptions {
     std::uint64_t max_quarantine_bytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
     bool discard_previous = false;
     KeyStoreProtection keystore_protection = KeyStoreProtection::AUTO;
+    // Log written after the backup, see archive_segment(). Empty: only the backup.
+    std::string archive_dir;
+    // Transactions committed after this moment (microseconds since 1970, UTC) or
+    // this log position are left out. The moment must be after the backup was made.
+    std::optional<std::uint64_t> target_time_us;
+    std::optional<std::uint64_t> target_lsn;
 };
 
 struct RestoreResult {
@@ -62,6 +69,8 @@ struct RestoreResult {
     std::uint64_t new_generation_id = 0;
     std::uint64_t checkpoint_lsn = 0;
     std::uint64_t restored_segments = 0;
+    std::uint64_t last_lsn = 0;       // Last restored log position
+    std::uint64_t last_commit_us = 0; // Of the last restored transaction in the log, 0 = unknown
     std::uint64_t quarantined_bytes = 0;
     std::string quarantine_subdir;
 };
@@ -115,6 +124,32 @@ public:
                           KeyProvider *kek_provider,
                           const RestoreOptions &opts,
                           RestoreResult *out_result);
+
+    // Reads all files of a backup and checks them as a restore does. Writes nothing.
+    static Status verify(FileSystem &fs,
+                         const std::string &backup_dir,
+                         KeyProvider *kek_provider,
+                         BackupManifest *out_manifest);
+
+    // Copies a sealed segment and the wrapped keys it needs to the folder of the
+    // database below archive_dir, and checks the copy. A segment that is there already is fine.
+    static Status archive_segment(FileSystem &fs,
+                                  const std::string &data_dir,
+                                  const std::string &archive_dir,
+                                  const LocalKeyStore &keystore,
+                                  KeyProvider *kek_provider,
+                                  const std::string &kek_id,
+                                  const Manifest &manifest,
+                                  const SealedSegmentInfo &segment);
+
+    static std::string archive_folder(const std::string &archive_dir, const ugarit_uuid_t &db_uuid);
+
+    // Wraps the keys in the archive folder of one database with another KEK.
+    static Status rewrap_archive(FileSystem &fs,
+                                 const std::string &archive_folder,
+                                 KeyProvider *old_kek_provider,
+                                 KeyProvider *new_kek_provider,
+                                 const std::string &new_kek_id);
 
     static Status quarantine_segment(FileSystem &fs,
                                      const std::string &data_dir,

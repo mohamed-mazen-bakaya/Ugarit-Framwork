@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ugarit/framework/filesystem.hpp"
+#include "ugarit/framework/manifest.hpp"
 #include "ugarit/framework/status.hpp"
 #include "ugarit/framework/ugarit_abi.h"
 
@@ -75,6 +76,13 @@ public:
 
     static Status load_checkpoint(FileSystem &fs,
                                   const std::string &data_dir,
+                                  CheckpointMeta *out_meta,
+                                  std::vector<std::uint8_t> *out_payload);
+
+    // The checkpoint of a manifest that the caller holds, without reading manifest.json.
+    static Status load_checkpoint(FileSystem &fs,
+                                  const std::string &data_dir,
+                                  const Manifest &manifest,
                                   CheckpointMeta *out_meta,
                                   std::vector<std::uint8_t> *out_payload);
 

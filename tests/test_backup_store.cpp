@@ -656,6 +656,183 @@ void test_fresh_restore_interrupted_after_manifest_recovers_with_unloaded_ks() {
     UGARIT_CHECK(post_manifest_cases >= 1);
 }
 
+void flip_byte(FaultFileSystem &fs, const std::string &path, std::uint64_t at) {
+    std::unique_ptr<FileHandle> fh;
+    UGARIT_CHECK(fs.open(path, OpenOptions{.read = true, .write = true}, &fh).ok());
+    std::uint8_t byte = 0;
+    std::size_t got = 0;
+    UGARIT_CHECK(fh->pread(at, &byte, 1U, &got).ok() && got == 1U);
+    byte ^= 1U;
+    UGARIT_CHECK(fh->pwrite(at, &byte, 1U).ok() && fh->close().ok());
+}
+
+void test_log_archive_and_point_in_time() {
+    std::cout << "[C5] test_log_archive_and_point_in_time\n";
+    for (const bool with_checkpoint : {false, true}) {
+        FaultFileSystem fs;
+        const std::string src = "/pit_src", bkp = "/pit_bkp", arc = "/pit_arc";
+        UGARIT_CHECK(fs.create_directories(src).ok());
+        LocalKeyStore ks(&fs, src, KeyStoreProtection::FILE_0600);
+        ugarit_uuid_t db_uuid{};
+        UGARIT_CHECK(ugarit_crypto_random_bytes(db_uuid.bytes, 16) == UGARIT_OK);
+        UGARIT_CHECK(WalEngine::init_fresh(&fs, &ks, src, db_uuid).ok());
+        WalEngine wal;
+        UGARIT_CHECK(wal.open(&fs, &ks, src).ok());
+        PassphraseKeyProvider kek("CorrectHorseBatteryStaple-KEK1!", UGARIT_PBKDF2_MIN_ITERATIONS);
+        PassphraseKeyProvider kek2("RotatedStrongPassphrase-KEK2!!", UGARIT_PBKDF2_MIN_ITERATIONS);
+
+        // Transaction n has the records 3n-2 to 3n and is committed at second 1000 + n.
+        const auto commit = [&](std::uint64_t n) {
+            std::vector<std::uint8_t> time(8U);
+            for (std::size_t i = 0; i < 8U; ++i) time[i] = static_cast<std::uint8_t>(((1000U + n) * 1000000U) >> (8U * i));
+            UGARIT_CHECK(wal.append_batch({{WalRecordType::BEGIN, n, 0U, {}},
+                                           {WalRecordType::PUT, n, 0U, make_payload(static_cast<std::uint8_t>(n), 32)},
+                                           {WalRecordType::COMMIT, n, 0U, time}}).ok());
+        };
+        const auto archive = [&] {
+            UGARIT_CHECK(wal.seal_active_segment().ok());
+            const auto m = wal.manifest();
+            for (const auto &segment : m.sealed_segments) {
+                const Status st = BackupStore::archive_segment(fs, src, arc, ks, &kek, "kek-v1", m, segment);
+                if (!st.ok()) std::cerr << st.message << '\n';
+                UGARIT_CHECK(st.ok());
+            }
+        };
+
+        commit(1);
+        commit(2);
+        if (with_checkpoint) {
+            UGARIT_CHECK(CheckpointStore::create_checkpoint(fs, src, 6ULL, make_payload(0xCC, 96), nullptr, &wal).ok());
+        }
+        BackupManifest bm{};
+        UGARIT_CHECK(BackupStore::create_backup(fs, &wal, src, bkp, ks, &kek, "kek-v1", {1002ULL}, &bm).ok());
+        UGARIT_CHECK(bm.last_durable_lsn == 6ULL && bm.segments.size() == (with_checkpoint ? 0U : 1U));
+        UGARIT_CHECK(BackupStore::verify(fs, bkp, &kek, nullptr).ok());
+        const auto sealed = wal.manifest().sealed_segments.size();
+        UGARIT_CHECK(wal.seal_active_segment().ok() && wal.manifest().sealed_segments.size() == sealed); // Nothing new
+
+        commit(3);
+        commit(4);
+        archive();
+        std::uint32_t kid = 0;
+        UGARIT_CHECK(wal.rotate_active_key(&kid).ok()); // The backup does not have this key.
+        commit(5);
+        archive();
+        commit(6);
+        archive();
+        UGARIT_CHECK(wal.clean_shutdown().ok());
+        const std::string folder = BackupStore::archive_folder(arc, db_uuid);
+        UGARIT_CHECK(BackupStore::rewrap_archive(fs, folder, &kek, &kek2, "kek-v2").ok());
+        UGARIT_CHECK(BackupStore::rewrap_kek(fs, bkp, &kek, &kek2, "kek-v2").ok());
+
+        int targets = 0;
+        const auto restore = [&](RestoreOptions opts, std::uint64_t last_tx) {
+            const std::string dst = "/pit_dst" + std::to_string(targets++);
+            opts.now_epoch_s = 20000ULL;
+            opts.keystore_protection = KeyStoreProtection::FILE_0600;
+            RestoreResult res{};
+            const Status st = BackupStore::restore(fs, bkp, dst, &kek2, opts, &res);
+            if (last_tx == 0U) {
+                bool touched = true;
+                UGARIT_CHECK(!st.ok() && fs.exists(dst + "/manifest.json", &touched).ok() && !touched);
+                return st.code;
+            }
+            if (!st.ok()) std::cerr << st.message << '\n';
+            UGARIT_CHECK(st.ok() && res.last_lsn == 3U * last_tx);
+            UGARIT_CHECK(res.last_commit_us == (with_checkpoint && last_tx == 2U ? 0U : (1000U + last_tx) * 1000000U));
+            LocalKeyStore dst_ks(&fs, dst, KeyStoreProtection::FILE_0600);
+            WalEngine restored;
+            WalRecoveryResult rec{};
+            UGARIT_CHECK(restored.open(&fs, &dst_ks, dst, {}, &rec).ok());
+            UGARIT_CHECK(rec.last_replayed_lsn == 3U * last_tx);
+            UGARIT_CHECK(rec.records.size() == 3U * last_tx - (with_checkpoint ? 6U : 0U));
+            std::uint64_t lsn = 0;
+            UGARIT_CHECK(restored.append_batch({{WalRecordType::PUT, 99ULL, 0U, make_payload(0x77, 20)}}, &lsn).ok());
+            UGARIT_CHECK(lsn == 3U * last_tx + 1U && restored.clean_shutdown().ok());
+            UGARIT_CHECK(restored.open(&fs, &dst_ks, dst, {}, &rec).ok() && restored.clean_shutdown().ok());
+            return st.code;
+        };
+        const auto at_time = [&](std::uint64_t us) {
+            RestoreOptions opts{};
+            opts.archive_dir = arc;
+            opts.target_time_us = us;
+            return opts;
+        };
+        const auto at_lsn = [&](std::uint64_t lsn) {
+            RestoreOptions opts{};
+            opts.archive_dir = arc;
+            opts.target_lsn = lsn;
+            return opts;
+        };
+        RestoreOptions all{};
+        (void)restore(all, 2); // Only the backup
+        all.archive_dir = arc;
+        (void)restore(all, 6);
+        (void)restore(at_time(1003000000ULL), 3); // The moment itself counts.
+        (void)restore(at_time(1003999999ULL), 3);
+        (void)restore(at_time(1004500000ULL), 4);
+        (void)restore(at_time(1005000000ULL), 5);
+        (void)restore(at_time(5000000000ULL), 6);
+        (void)restore(at_lsn(6), 2);
+        (void)restore(at_lsn(11), 3); // Transaction 4 ends at 12.
+        (void)restore(at_lsn(12), 4);
+        UGARIT_CHECK(restore(at_time(1002000000ULL), 0) == UGARIT_ERR_INVALID_ARG);
+        if (with_checkpoint) UGARIT_CHECK(restore(at_lsn(5), 0) == UGARIT_ERR_INVALID_ARG);
+
+        // Damage after the target does not matter, damage before it does.
+        std::vector<std::string> names, logs;
+        UGARIT_CHECK(fs.list_dir(folder, &names).ok());
+        for (const auto &name : names) {
+            if (name.ends_with(".log")) logs.push_back(folder + "/" + name);
+        }
+        const auto last = logs.back(), middle = logs[logs.size() - 2U];
+        flip_byte(fs, last, 200U);
+        (void)restore(at_time(1004500000ULL), 4);
+        UGARIT_CHECK(restore(all, 0) == UGARIT_ERR_CORRUPTION);
+        flip_byte(fs, last, 200U);
+        (void)restore(all, 6);
+        UGARIT_CHECK(fs.remove_file(middle).ok());
+        UGARIT_CHECK(restore(all, 0) == UGARIT_ERR_CORRUPTION);
+        (void)restore(at_time(1003500000ULL), 3);
+
+        // Verify finds a changed file of the backup.
+        flip_byte(fs, bkp + "/" + (with_checkpoint ? bm.checkpoint_file : bm.segments[0].filename), 80U);
+        UGARIT_CHECK(BackupStore::verify(fs, bkp, &kek2, nullptr).code == UGARIT_ERR_CORRUPTION);
+    }
+}
+
+void test_forget_sealed_segments() {
+    std::cout << "[C5] test_forget_sealed_segments\n";
+    FaultFileSystem fs;
+    const std::string dir = "/forget";
+    UGARIT_CHECK(fs.create_directories(dir).ok());
+    LocalKeyStore ks(&fs, dir, KeyStoreProtection::FILE_0600);
+    ugarit_uuid_t db_uuid{};
+    UGARIT_CHECK(ugarit_crypto_random_bytes(db_uuid.bytes, 16) == UGARIT_OK);
+    UGARIT_CHECK(WalEngine::init_fresh(&fs, &ks, dir, db_uuid).ok());
+    WalEngine wal;
+    UGARIT_CHECK(wal.open(&fs, &ks, dir).ok());
+    for (std::uint64_t i = 1; i <= 4U; ++i) {
+        UGARIT_CHECK(wal.append_batch({{WalRecordType::PUT, i, 0U, make_payload(0x11)}}).ok());
+        UGARIT_CHECK(wal.seal_active_segment().ok());
+    }
+    UGARIT_CHECK(CheckpointStore::create_checkpoint(fs, dir, 3ULL, make_payload(0xCC, 96), nullptr, &wal).ok());
+    const auto before = wal.manifest().sealed_segments;
+    UGARIT_CHECK(before.size() == 4U);
+    for (std::size_t i = 0; i < 2U; ++i) {
+        UGARIT_CHECK(fs.remove_file(dir + "/" + WalEngine::format_segment_filename(1U, before[i].seg_num)).ok());
+    }
+    UGARIT_CHECK(wal.forget_sealed_segments(before[1].seg_num).ok());
+    UGARIT_CHECK(wal.manifest().sealed_segments.size() == 2U);
+    // A segment that the checkpoint does not cover stays.
+    UGARIT_CHECK(wal.forget_sealed_segments(before[3].seg_num).ok());
+    UGARIT_CHECK(wal.manifest().sealed_segments.size() == 1U);
+    UGARIT_CHECK(wal.clean_shutdown().ok());
+    WalRecoveryResult rec{};
+    UGARIT_CHECK(wal.open(&fs, &ks, dir, {}, &rec).ok() && rec.last_replayed_lsn == 4U && rec.records.size() == 1U);
+    UGARIT_CHECK(wal.clean_shutdown().ok());
+}
+
 } // namespace
 
 int main() {
@@ -667,6 +844,8 @@ int main() {
     test_tampered_backup_rejected_no_mac_laundering();
     test_restore_crash_sweep_atomic_replace();
     test_fresh_restore_interrupted_after_manifest_recovers_with_unloaded_ks();
+    test_log_archive_and_point_in_time();
+    test_forget_sealed_segments();
     std::cout << "[C5] ALL TESTS PASSED\n";
     return 0;
 }

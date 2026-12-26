@@ -762,6 +762,330 @@ Status verify_and_rebind_wal_segment(
     return Status::Ok();
 }
 
+using KeyMap = std::map<std::uint32_t, std::array<std::uint8_t, 32>>;
+
+void cleanse_keys(KeyMap &keys) {
+    for (auto &[_, key] : keys) ugarit_crypto_cleanse(key.data(), key.size());
+    keys.clear();
+}
+
+// A backup whose manifest was checked with its keys.
+struct OpenedBackup {
+    BackupManifest bm{};
+    KeyMap keys;     // Master keys
+    KeyMap gen_keys; // For the log of the generation of the backup
+
+    OpenedBackup() = default;
+    OpenedBackup(const OpenedBackup &) = delete;
+    OpenedBackup &operator=(const OpenedBackup &) = delete;
+    ~OpenedBackup() {
+        cleanse_keys(keys);
+        cleanse_keys(gen_keys);
+    }
+};
+
+Status unwrap_master_key(KeyProvider &provider, const std::string &kek_id, const std::vector<std::uint8_t> &blob,
+                         std::uint32_t key_id, std::array<std::uint8_t, 32> *out) {
+    std::vector<std::uint8_t> pt;
+    const Status st = provider.unwrap_key(kek_id, blob, &pt);
+    const bool good = st.ok() && pt.size() == 32U;
+    if (good) std::memcpy(out->data(), pt.data(), 32U);
+    if (!pt.empty()) ugarit_crypto_cleanse(pt.data(), pt.size());
+    return good ? Status::Ok()
+                : Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE,
+                                "Failed to unwrap WAL key_id=" + std::to_string(key_id));
+}
+
+Status open_backup(FileSystem &fs, const std::string &backup_dir, KeyProvider *kek_provider, OpenedBackup *out) {
+    if (kek_provider == nullptr) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE,
+                             "KEK provider unavailable for restore");
+    }
+    BackupManifest &bm = out->bm;
+    Status st = BackupStore::load_backup_manifest(fs, backup_dir, &bm);
+    if (!st.ok()) return st;
+    for (const auto &wk : bm.wrapped_keys) {
+        st = unwrap_master_key(*kek_provider, wk.kek_id, wk.wrapped_blob, wk.key_id, &out->keys[wk.key_id]);
+        if (!st.ok()) return st;
+    }
+
+    // Verify the keyed HMAC of the manifest before trusting any digest or segment.
+    const auto active_it = out->keys.find(bm.active_key_id);
+    if (active_it == out->keys.end()) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEY_NOT_FOUND,
+                             "Active key missing from unwrapped backup keys");
+    }
+    if (bm.manifest_hmac_hex.empty()) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup manifest missing keyed HMAC");
+    }
+    std::string expected_hmac_hex;
+    st = compute_backup_manifest_hmac(active_it->second, bm, serialize_backup_manifest_body(bm), &expected_hmac_hex);
+    if (!st.ok()) return st;
+    std::vector<std::uint8_t> got_mac;
+    std::vector<std::uint8_t> exp_mac;
+    if (!hex_to_bytes(bm.manifest_hmac_hex, &got_mac) || !hex_to_bytes(expected_hmac_hex, &exp_mac) ||
+        got_mac.size() != 32U || exp_mac.size() != 32U ||
+        ugarit_crypto_ct_equal(got_mac.data(), exp_mac.data(), 32U) != 1) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup manifest HMAC verification failed");
+    }
+    for (const auto &[kid, mk] : out->keys) {
+        st = LocalKeyStore::derive_wal_gen_key(mk, bm.db_uuid, bm.source_generation_id, &out->gen_keys[kid]);
+        if (!st.ok()) return st;
+    }
+    return Status::Ok();
+}
+
+Status read_backup_checkpoint(FileSystem &fs, const std::string &backup_dir, const BackupManifest &bm,
+                              std::vector<std::uint8_t> *out) {
+    out->clear();
+    if (bm.checkpoint_lsn == 0U || bm.checkpoint_file.empty()) return Status::Ok();
+    Status st = read_entire_file(fs, join_path(backup_dir, bm.checkpoint_file), out);
+    if (!st.ok()) return st;
+    std::string sha;
+    st = sha256_hex_bytes(*out, &sha);
+    if (!st.ok() || sha != bm.checkpoint_sha256) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup checkpoint SHA-256 mismatch");
+    }
+    return Status::Ok();
+}
+
+// A log file that a restore reads.
+struct LogFile {
+    std::string path;
+    std::string name;
+    std::uint64_t seg_num = 0;
+    std::uint64_t base_lsn = 0;
+    std::uint64_t end_lsn = 0;
+    std::uint64_t kept_bytes = 0; // The rest is after the target of the restore.
+    std::string sha256_hex;       // Of the file
+};
+
+// Walks a checked segment up to the first transaction after the target.
+void find_target(const std::vector<std::uint8_t> &bytes, const RestoreOptions &opts, LogFile *file,
+                 std::uint64_t *last_commit_us, bool *reached) {
+    std::size_t pos = 64U;
+    file->base_lsn = read_le64(bytes.data() + 40);
+    file->end_lsn = file->base_lsn - 1U;
+    while (pos < bytes.size()) {
+        const std::uint32_t payload_bytes = read_le32(bytes.data() + pos + 24);
+        const std::size_t end = pos + 40U + payload_bytes;
+        std::uint64_t last_lsn = file->end_lsn;
+        std::uint64_t commit_us = 0;
+        for (std::size_t r = pos + 40U; r < end;) {
+            const std::uint8_t *rh = bytes.data() + r;
+            const std::uint32_t rplen = read_le32(rh + 16);
+            last_lsn = read_le64(rh + 4);
+            if (rplen == 20U && rh[24] == static_cast<std::uint8_t>(WalRecordType::COMMIT) && rh[25] == 0U) {
+                commit_us = read_le64(rh + 36);
+            }
+            r += 24U + static_cast<std::size_t>(rplen) + 4U;
+        }
+        if ((opts.target_lsn && last_lsn > *opts.target_lsn) ||
+            (opts.target_time_us && commit_us > *opts.target_time_us)) {
+            *reached = true;
+            break;
+        }
+        file->end_lsn = last_lsn;
+        if (commit_us != 0U) *last_commit_us = commit_us;
+        pos = end;
+    }
+    file->kept_bytes = pos;
+}
+
+std::string archive_key_name(std::uint64_t generation_id, std::uint32_t key_id) {
+    return "key-" + std::to_string(generation_id) + "-" + std::to_string(key_id) + ".wrapped";
+}
+
+// Keyed, so that nobody without the keys can change an archived segment.
+Status archive_mac(const std::array<std::uint8_t, 32> &master_key, const ugarit_uuid_t &db_uuid,
+                   std::uint64_t generation_id, std::uint64_t seg_num, const std::vector<std::uint8_t> &segment,
+                   std::string *out_hex) {
+    static constexpr char kLabel[24] = "ugarit-log-archive-key1";
+    std::array<std::uint8_t, 24 + 16 + 16> ctx{};
+    std::memcpy(ctx.data(), kLabel, 24);
+    std::memcpy(ctx.data() + 24, db_uuid.bytes, 16);
+    write_le64(ctx.data() + 40, generation_id);
+    write_le64(ctx.data() + 48, seg_num);
+    std::array<std::uint8_t, 32> key{};
+    std::array<std::uint8_t, 32> mac{};
+    ugarit_status_t code = ugarit_crypto_hmac_sha256(master_key.data(), 32, ctx.data(), ctx.size(), key.data());
+    if (code == UGARIT_OK) {
+        code = ugarit_crypto_hmac_sha256(key.data(), 32, segment.data(), segment.size(), mac.data());
+    }
+    ugarit_crypto_cleanse(key.data(), key.size());
+    if (code != UGARIT_OK) return Status::Error(code, StatusDetail::NONE, "Archive HMAC failed");
+    *out_hex = to_lower_hex(mac.data(), mac.size());
+    return Status::Ok();
+}
+
+std::string text_of(const std::vector<std::uint8_t> &bytes) { return std::string(bytes.begin(), bytes.end()); }
+
+// "<key id> <hex>" or "<kek id>\n<hex>": the last word, and what is before it.
+bool split_last(const std::string &text, char separator, std::string *head, std::vector<std::uint8_t> *tail) {
+    const auto at = text.rfind(separator);
+    if (at == std::string::npos || at == 0U) return false;
+    *head = text.substr(0, at);
+    return hex_to_bytes(text.substr(at + 1U), tail) && !tail->empty();
+}
+
+Status corrupt_archive(const std::string &name) {
+    return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Archived log file is damaged: " + name);
+}
+
+Status load_archive_key(FileSystem &fs, const std::string &folder, KeyProvider &provider, std::uint32_t key_id,
+                        OpenedBackup *backup) {
+    if (backup->keys.contains(key_id)) return Status::Ok();
+    const auto name = archive_key_name(backup->bm.source_generation_id, key_id);
+    std::vector<std::uint8_t> bytes, blob;
+    Status st = read_entire_file(fs, join_path(folder, name), &bytes);
+    if (!st.ok()) return st;
+    std::string kek_id;
+    if (!split_last(text_of(bytes), '\n', &kek_id, &blob)) return corrupt_archive(name);
+    std::array<std::uint8_t, 32> key{};
+    st = unwrap_master_key(provider, kek_id, blob, key_id, &key);
+    if (st.ok()) {
+        st = LocalKeyStore::derive_wal_gen_key(key, backup->bm.db_uuid, backup->bm.source_generation_id,
+                                               &backup->gen_keys[key_id]);
+    }
+    if (st.ok()) backup->keys[key_id] = key;
+    ugarit_crypto_cleanse(key.data(), key.size());
+    return st;
+}
+
+std::set<std::uint32_t> segment_key_ids(const std::vector<std::uint8_t> &bytes) {
+    std::set<std::uint32_t> out;
+    std::size_t pos = 64U;
+    while (pos + 40U <= bytes.size() && std::memcmp(bytes.data() + pos, BATCH_MAGIC.data(), 4) == 0) {
+        out.insert(read_le32(bytes.data() + pos + 28));
+        const std::size_t payload_bytes = read_le32(bytes.data() + pos + 24);
+        if (bytes.size() - pos < 40U + payload_bytes) break;
+        pos += 40U + payload_bytes;
+    }
+    return out;
+}
+
+// Reads a segment of the archive and checks that this database wrote it.
+Status read_archived(FileSystem &fs, const std::string &folder, KeyProvider &provider, const LogFile &file,
+                     OpenedBackup *backup, std::vector<std::uint8_t> *out) {
+    Status st = read_entire_file(fs, file.path, out);
+    if (!st.ok()) return st;
+    std::vector<std::uint8_t> sidecar, mac, expected;
+    st = read_entire_file(fs, file.path + ".hmac", &sidecar);
+    if (!st.ok()) return st;
+    std::string id_text;
+    std::uint64_t key_id = 0;
+    std::size_t at = 0;
+    if (!split_last(text_of(sidecar), ' ', &id_text, &mac) || !parse_json_u64(id_text, &at, &key_id) ||
+        at != id_text.size() || key_id > UINT32_MAX || mac.size() != 32U) {
+        return corrupt_archive(file.name);
+    }
+    st = load_archive_key(fs, folder, provider, static_cast<std::uint32_t>(key_id), backup);
+    if (!st.ok()) return st;
+    std::string hex;
+    st = archive_mac(backup->keys.at(static_cast<std::uint32_t>(key_id)), backup->bm.db_uuid,
+                     backup->bm.source_generation_id, file.seg_num, *out, &hex);
+    if (!st.ok()) return st;
+    if (!hex_to_bytes(hex, &expected) || ugarit_crypto_ct_equal(mac.data(), expected.data(), 32U) != 1) {
+        return corrupt_archive(file.name);
+    }
+    for (const auto id : segment_key_ids(*out)) {
+        st = load_archive_key(fs, folder, provider, id, backup);
+        if (!st.ok()) return st;
+    }
+    return Status::Ok();
+}
+
+// Checks all log that the restore needs, one file at a time, and finds where it ends.
+Status plan_log(FileSystem &fs, const std::string &backup_dir, KeyProvider &provider, const RestoreOptions &opts,
+                OpenedBackup *backup, std::vector<LogFile> *out, std::uint64_t *newest_generation,
+                std::uint64_t *last_commit_us) {
+    const BackupManifest &bm = backup->bm;
+    if (opts.target_lsn && *opts.target_lsn < bm.checkpoint_lsn) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE,
+                             "The log position is before the backup, which starts at " + std::to_string(bm.checkpoint_lsn));
+    }
+    // The backup was made during this second.
+    if (opts.target_time_us && *opts.target_time_us / 1000000U <= bm.created_epoch_s) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE,
+                             "The time is before the end of the backup. Use an older backup");
+    }
+    bool reached = false;
+    std::vector<std::uint8_t> bytes;
+    const auto add = [&](LogFile file) {
+        Status st = sha256_hex_bytes(bytes, &file.sha256_hex);
+        if (!st.ok()) return st;
+        // With the same generation on both sides this only checks.
+        st = verify_and_rebind_wal_segment(&bytes, bm.db_uuid, bm.source_generation_id, bm.source_generation_id,
+                                           backup->gen_keys, backup->gen_keys);
+        if (!st.ok()) return st;
+        const auto expected_end = file.end_lsn;
+        find_target(bytes, opts, &file, last_commit_us, &reached);
+        if (!reached && expected_end != 0U && file.end_lsn != expected_end) return corrupt_archive(file.name);
+        if (!reached || file.end_lsn >= file.base_lsn) out->push_back(std::move(file));
+        return Status::Ok();
+    };
+    for (const auto &seg : bm.segments) {
+        if (reached) break;
+        LogFile file{join_path(backup_dir, seg.filename), seg.filename, seg.seg_num, seg.base_lsn, seg.end_lsn, 0U, {}};
+        Status st = read_entire_file(fs, file.path, &bytes);
+        if (!st.ok()) return st;
+        std::string actual_sha;
+        st = sha256_hex_bytes(bytes, &actual_sha);
+        if (!st.ok() || actual_sha != seg.sha256_hex) {
+            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
+                                 "Backup segment SHA-256 mismatch: " + seg.filename);
+        }
+        st = add(std::move(file));
+        if (!st.ok()) return st;
+    }
+    if (opts.archive_dir.empty()) return Status::Ok();
+
+    const auto folder = BackupStore::archive_folder(opts.archive_dir, bm.db_uuid);
+    std::vector<std::string> names;
+    Status st = fs.list_dir(folder, &names);
+    if (!st.ok()) {
+        return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "The archive has no log of this database: " + folder);
+    }
+    std::map<std::uint64_t, std::string> files;
+    for (const auto &name : names) {
+        std::uint64_t generation = 0, seg_num = 0;
+        if (!parse_wal_filename(name, &generation, &seg_num)) continue;
+        *newest_generation = std::max(*newest_generation, generation);
+        if (generation == bm.source_generation_id) files[seg_num] = name;
+    }
+    // The newest file that starts at or before the end of the backup holds the next record.
+    std::uint64_t next_lsn = bm.last_durable_lsn + 1U;
+    std::uint64_t next_seg = bm.segments.empty() ? 0U : bm.segments.back().seg_num + 1U;
+    if (next_seg == 0U) {
+        for (const auto &[seg_num, name] : files) {
+            std::unique_ptr<FileHandle> fh;
+            std::array<std::uint8_t, 64> header{};
+            std::size_t got = 0;
+            st = fs.open(join_path(folder, name), OpenOptions{.read = true}, &fh);
+            if (st.ok()) st = fh->pread(0, header.data(), header.size(), &got);
+            if (!st.ok()) return st;
+            if (got != header.size()) return corrupt_archive(name);
+            if (read_le64(header.data() + 40) > next_lsn) break;
+            next_seg = seg_num;
+        }
+        if (next_seg == 0U && !files.empty()) next_seg = files.begin()->first;
+    }
+    for (auto it = files.lower_bound(next_seg); it != files.end() && !reached; ++it, ++next_seg) {
+        LogFile file{join_path(folder, it->second), it->second, it->first, 0U, 0U, 0U, {}};
+        st = read_archived(fs, folder, provider, file, backup, &bytes);
+        if (!st.ok()) return st;
+        const std::uint64_t base = bytes.size() < 64U ? 0U : read_le64(bytes.data() + 40);
+        if (it->first != next_seg || base > next_lsn || (!out->empty() && base != next_lsn)) {
+            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
+                                 "The archive has no log file with the position " + std::to_string(next_lsn));
+        }
+        st = add(std::move(file));
+        if (!st.ok()) return st;
+        if (!out->empty()) next_lsn = std::max(next_lsn, out->back().end_lsn + 1U);
+    }
+    return Status::Ok();
+}
+
 bool is_prior_gen_wal_or_ckpt(const std::string &name, std::uint64_t new_gen) {
     std::uint64_t g = 0;
     std::uint64_t s = 0;
@@ -827,9 +1151,8 @@ Status BackupStore::create_backup(FileSystem &fs,
     Status st = wal->seal_active_segment();
     if (!st.ok()) return st;
 
-    Manifest manifest;
-    st = ManifestStore::load(&fs, source_data_dir, &manifest);
-    if (!st.ok()) return st;
+    // Not read from the file, which the engine may replace at any time.
+    const Manifest manifest = wal->manifest();
 
     st = fs.create_directories(backup_dir);
     if (!st.ok()) return st;
@@ -858,7 +1181,7 @@ Status BackupStore::create_backup(FileSystem &fs,
     if (manifest.checkpoint_lsn > 0) {
         CheckpointMeta ck_meta{};
         std::vector<std::uint8_t> ck_payload;
-        st = CheckpointStore::load_checkpoint(fs, source_data_dir, &ck_meta, &ck_payload);
+        st = CheckpointStore::load_checkpoint(fs, source_data_dir, manifest, &ck_meta, &ck_payload);
         if (!st.ok()) return st;
 
         st = write_atomic_file(
@@ -992,129 +1315,38 @@ Status BackupStore::restore(FileSystem &fs,
                             KeyProvider *kek_provider,
                             const RestoreOptions &opts,
                             RestoreResult *out_result) {
-    if (kek_provider == nullptr) {
-        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE,
-                             "KEK provider unavailable for restore");
-    }
-
-    BackupManifest bm{};
-    Status st = load_backup_manifest(fs, backup_dir, &bm);
+    OpenedBackup backup;
+    Status st = open_backup(fs, backup_dir, kek_provider, &backup);
     if (!st.ok()) return st;
+    const BackupManifest &bm = backup.bm;
 
-    std::map<std::uint32_t, std::array<std::uint8_t, 32>> unwrapped_keys;
-    auto cleanse_unwrapped = [&]() {
-        for (auto &[_, k] : unwrapped_keys) {
-            ugarit_crypto_cleanse(k.data(), k.size());
-        }
-    };
-
-    for (const auto &wk : bm.wrapped_keys) {
-        std::vector<std::uint8_t> pt;
-        st = kek_provider->unwrap_key(wk.kek_id, wk.wrapped_blob, &pt);
-        if (!st.ok() || pt.size() != 32U) {
-            if (!pt.empty()) ugarit_crypto_cleanse(pt.data(), pt.size());
-            cleanse_unwrapped();
-            return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE,
-                                 "Failed to unwrap WAL key_id=" + std::to_string(wk.key_id));
-        }
-        std::array<std::uint8_t, 32> mk{};
-        std::memcpy(mk.data(), pt.data(), 32U);
-        ugarit_crypto_cleanse(pt.data(), pt.size());
-        unwrapped_keys[wk.key_id] = mk;
-    }
-
-    // Verify keyed HMAC on backup_manifest.json BEFORE trusting any digest or segment.
-    auto active_it = unwrapped_keys.find(bm.active_key_id);
-    if (active_it == unwrapped_keys.end()) {
-        cleanse_unwrapped();
-        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEY_NOT_FOUND,
-                             "Active key missing from unwrapped backup keys");
-    }
-    if (bm.manifest_hmac_hex.empty()) {
-        cleanse_unwrapped();
-        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                             "Backup manifest missing keyed HMAC");
-    }
-    {
-        std::string expected_hmac_hex;
-        st = compute_backup_manifest_hmac(
-            active_it->second, bm, serialize_backup_manifest_body(bm), &expected_hmac_hex);
-        if (!st.ok()) {
-            cleanse_unwrapped();
-            return st;
-        }
-        std::vector<std::uint8_t> got_mac;
-        std::vector<std::uint8_t> exp_mac;
-        if (!hex_to_bytes(bm.manifest_hmac_hex, &got_mac) ||
-            !hex_to_bytes(expected_hmac_hex, &exp_mac) ||
-            got_mac.size() != 32U || exp_mac.size() != 32U ||
-            ugarit_crypto_ct_equal(got_mac.data(), exp_mac.data(), 32U) != 1) {
-            cleanse_unwrapped();
-            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                 "Backup manifest HMAC verification failed");
-        }
-    }
-
-    // Verify all backup payload files BEFORE touching target_data_dir.
+    // Verify everything BEFORE touching target_data_dir.
     std::vector<std::uint8_t> ck_payload;
-    std::uint64_t required_bytes = 65536ULL;
-    if (bm.checkpoint_lsn > 0 && !bm.checkpoint_file.empty()) {
-        st = read_entire_file(fs, join_path(backup_dir, bm.checkpoint_file), &ck_payload);
-        if (!st.ok()) {
-            cleanse_unwrapped();
-            return st;
-        }
-        std::string ck_sha;
-        st = sha256_hex_bytes(ck_payload, &ck_sha);
-        if (!st.ok() || ck_sha != bm.checkpoint_sha256) {
-            cleanse_unwrapped();
-            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                 "Backup checkpoint SHA-256 mismatch");
-        }
-        required_bytes += ck_payload.size();
-    }
-
-    std::vector<std::vector<std::uint8_t>> seg_payloads;
-    seg_payloads.reserve(bm.segments.size());
-    for (const auto &seg : bm.segments) {
-        std::vector<std::uint8_t> sb;
-        st = read_entire_file(fs, join_path(backup_dir, seg.filename), &sb);
-        if (!st.ok()) {
-            cleanse_unwrapped();
-            return st;
-        }
-        std::string actual_sha;
-        st = sha256_hex_bytes(sb, &actual_sha);
-        if (!st.ok() || actual_sha != seg.sha256_hex) {
-            cleanse_unwrapped();
-            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                 "Backup segment SHA-256 mismatch: " + seg.filename);
-        }
-        required_bytes += sb.size();
-        seg_payloads.push_back(std::move(sb));
+    st = read_backup_checkpoint(fs, backup_dir, bm, &ck_payload);
+    if (!st.ok()) return st;
+    std::vector<LogFile> logs;
+    std::uint64_t newest_gen = bm.source_generation_id;
+    std::uint64_t last_commit_us = 0;
+    st = plan_log(fs, backup_dir, *kek_provider, opts, &backup, &logs, &newest_gen, &last_commit_us);
+    if (!st.ok()) return st;
+    std::uint64_t required_bytes = 65536ULL + ck_payload.size();
+    std::uint64_t restored_lsn = bm.checkpoint_lsn;
+    for (const auto &file : logs) {
+        required_bytes += file.kept_bytes;
+        restored_lsn = std::max(restored_lsn, file.end_lsn);
     }
 
     st = fs.create_directories(target_data_dir);
-    if (!st.ok()) {
-        cleanse_unwrapped();
-        return st;
-    }
+    if (!st.ok()) return st;
 
     std::unique_ptr<DirLock> dir_lock;
     st = fs.acquire_data_dir_lock(target_data_dir, &dir_lock);
-    if (!st.ok()) {
-        cleanse_unwrapped();
-        return st;
-    }
+    if (!st.ok()) return st;
 
     std::uint64_t avail_bytes = 0;
     st = fs.free_space(target_data_dir, &avail_bytes);
-    if (!st.ok()) {
-        cleanse_unwrapped();
-        return st;
-    }
+    if (!st.ok()) return st;
     if (avail_bytes < required_bytes) {
-        cleanse_unwrapped();
         return Status::Error(UGARIT_ERR_LIMIT_EXCEEDED, StatusDetail::NONE,
                              "Insufficient free space in target data directory for restore");
     }
@@ -1131,7 +1363,7 @@ Status BackupStore::restore(FileSystem &fs,
         (void)read_entire_file(fs, join_path(target_data_dir, "manifest.json"), &prior_manifest_bytes);
     }
 
-    const std::uint64_t new_gen = std::max(prior_gen, bm.source_generation_id) + 1ULL;
+    const std::uint64_t new_gen = std::max(prior_gen, newest_gen) + 1ULL;
 
     std::vector<std::string> prior_wal_ckpt_files;
     std::uint64_t prior_total_bytes = prior_manifest_bytes.size();
@@ -1154,51 +1386,21 @@ Status BackupStore::restore(FileSystem &fs,
         std::uint64_t current_q_bytes = 0;
         (void)measure_quarantine_bytes(fs, target_data_dir, &current_q_bytes);
         if (current_q_bytes + prior_total_bytes > opts.max_quarantine_bytes) {
-            cleanse_unwrapped();
             return Status::Error(UGARIT_ERR_LIMIT_EXCEEDED, StatusDetail::NONE,
                                  "Quarantine cap max_quarantine_bytes exceeded");
         }
     }
 
-    // Derive source & new generation keys, verify source segments, and rebind to new_gen.
-    std::map<std::uint32_t, std::array<std::uint8_t, 32>> src_gen_keys;
-    std::map<std::uint32_t, std::array<std::uint8_t, 32>> new_gen_keys;
-    auto cleanse_gen_keys = [&]() {
-        for (auto &[_, k] : src_gen_keys) ugarit_crypto_cleanse(k.data(), k.size());
-        for (auto &[_, k] : new_gen_keys) ugarit_crypto_cleanse(k.data(), k.size());
-    };
-
-    for (const auto &[kid, mk] : unwrapped_keys) {
-        std::array<std::uint8_t, 32> sk{};
-        st = LocalKeyStore::derive_wal_gen_key(mk, bm.db_uuid, bm.source_generation_id, &sk);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
-        src_gen_keys[kid] = sk;
-
-        std::array<std::uint8_t, 32> nk{};
-        st = LocalKeyStore::derive_wal_gen_key(mk, bm.db_uuid, new_gen, &nk);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
-        new_gen_keys[kid] = nk;
+    KeyMap new_gen_keys;
+    struct NewKeysGuard {
+        KeyMap &keys;
+        ~NewKeysGuard() { cleanse_keys(keys); }
+    } new_keys_guard{new_gen_keys};
+    for (const auto &[kid, mk] : backup.keys) {
+        st = LocalKeyStore::derive_wal_gen_key(mk, bm.db_uuid, new_gen, &new_gen_keys[kid]);
+        if (!st.ok()) return st;
     }
-
     std::vector<SealedSegmentInfo> new_sealed;
-    for (std::size_t i = 0; i < bm.segments.size(); ++i) {
-        st = verify_and_rebind_wal_segment(
-            &seg_payloads[i], bm.db_uuid, bm.source_generation_id, new_gen,
-            src_gen_keys, new_gen_keys);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
-    }
 
     // PHASE 1 (Pre-commit): Stage all new-generation files with `.new` suffix.
     // Nothing belonging to prior_gen is modified, visible as active WAL, or removed yet!
@@ -1208,49 +1410,37 @@ Status BackupStore::restore(FileSystem &fs,
         st = write_atomic_file(
             fs, target_data_dir, new_ck_file + ".new",
             ck_payload.empty() ? nullptr : ck_payload.data(), ck_payload.size());
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         staged_new_files.push_back(new_ck_file);
         st = write_atomic_file(
             fs, target_data_dir, new_ck_file + ".sha256.new",
             reinterpret_cast<const std::uint8_t *>(bm.checkpoint_sha256.data()),
             bm.checkpoint_sha256.size());
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         staged_new_files.push_back(new_ck_file + ".sha256");
     }
 
-    for (std::size_t i = 0; i < bm.segments.size(); ++i) {
-        std::string new_sha;
-        st = sha256_hex_bytes(seg_payloads[i], &new_sha);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
+    for (const auto &file : logs) {
+        std::vector<std::uint8_t> bytes;
+        st = read_entire_file(fs, file.path, &bytes);
+        if (!st.ok()) return st;
+        std::string sha;
+        st = sha256_hex_bytes(bytes, &sha);
+        if (!st.ok()) return st;
+        if (sha != file.sha256_hex) {
+            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Log file changed during restore: " + file.name);
         }
-        std::string new_seg_name = WalEngine::format_segment_filename(new_gen, bm.segments[i].seg_num);
-        st = write_atomic_file(
-            fs, target_data_dir, new_seg_name + ".new",
-            seg_payloads[i].data(), seg_payloads[i].size());
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        st = verify_and_rebind_wal_segment(&bytes, bm.db_uuid, bm.source_generation_id, new_gen,
+                                           backup.gen_keys, new_gen_keys);
+        if (!st.ok()) return st;
+        bytes.resize(static_cast<std::size_t>(file.kept_bytes));
+        st = sha256_hex_bytes(bytes, &sha);
+        if (!st.ok()) return st;
+        const std::string new_seg_name = WalEngine::format_segment_filename(new_gen, file.seg_num);
+        st = write_atomic_file(fs, target_data_dir, new_seg_name + ".new", bytes.data(), bytes.size());
+        if (!st.ok()) return st;
         staged_new_files.push_back(new_seg_name);
-
-        SealedSegmentInfo si{};
-        si.seg_num = bm.segments[i].seg_num;
-        si.base_lsn = bm.segments[i].base_lsn;
-        si.end_lsn = bm.segments[i].end_lsn;
-        si.sha256_hex = new_sha;
-        new_sealed.push_back(std::move(si));
+        new_sealed.push_back(SealedSegmentInfo{file.seg_num, file.base_lsn, file.end_lsn, sha});
     }
 
     // Build new keystore in an isolated staging subdirectory and stage as keystore.bin.new.
@@ -1258,30 +1448,18 @@ Status BackupStore::restore(FileSystem &fs,
     {
         const std::string stage_dir = join_path(target_data_dir, ".restore_stage");
         st = fs.create_directories(stage_dir);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         (void)fs.sync_dir(target_data_dir);
 
         LocalKeyStore stage_ks(&fs, stage_dir, opts.keystore_protection);
         KeyRingEntry init_entry{};
         st = stage_ks.init_fresh(bm.db_uuid, new_gen, &init_entry);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         std::set<std::uint32_t> keep_kids;
         std::vector<std::uint32_t> ring_key_ids;
-        for (const auto &[kid, mk] : unwrapped_keys) {
+        for (const auto &[kid, mk] : backup.keys) {
             st = stage_ks.import_master_key(kid, mk, true);
-            if (!st.ok()) {
-                cleanse_gen_keys();
-                cleanse_unwrapped();
-                return st;
-            }
+            if (!st.ok()) return st;
             keep_kids.insert(kid);
             ring_key_ids.push_back(kid);
         }
@@ -1289,55 +1467,33 @@ Status BackupStore::restore(FileSystem &fs,
             (void)stage_ks.prune_retired_keys(bm.active_key_id, keep_kids);
         }
         st = stage_ks.recompute_ring_kcvs(bm.db_uuid, new_gen, ring_key_ids, &new_ring);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
 
         std::vector<std::uint8_t> ks_bytes;
         st = read_entire_file(fs, join_path(stage_dir, "keystore.dat"), &ks_bytes);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         const std::string ks_staged_name = "keystore-" + std::to_string(new_gen) + ".dat.new";
         st = write_atomic_file(fs, target_data_dir, ks_staged_name, ks_bytes.data(), ks_bytes.size());
         ugarit_crypto_cleanse(ks_bytes.data(), ks_bytes.size());
         (void)fs.remove_file(join_path(stage_dir, "keystore.dat"));
         (void)fs.sync_dir(stage_dir);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
     }
 
     // Stage watermark slots as wal_acked.slot0.new / slot1.new.
     for (int s = 0; s < 2; ++s) {
         std::array<std::uint8_t, 64> slot{};
         st = encode_watermark_with_key(
-            active_it->second, bm.db_uuid, new_gen,
-            bm.last_durable_lsn, static_cast<std::uint64_t>(s),
+            backup.keys.at(bm.active_key_id), bm.db_uuid, new_gen,
+            restored_lsn, static_cast<std::uint64_t>(s),
             bm.active_key_id, &slot);
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
         st = write_atomic_file(
             fs, target_data_dir,
             "wal_acked-" + std::to_string(new_gen) + ".slot" + std::to_string(s) + ".new",
             slot.data(), slot.size());
-        if (!st.ok()) {
-            cleanse_gen_keys();
-            cleanse_unwrapped();
-            return st;
-        }
+        if (!st.ok()) return st;
     }
-    cleanse_gen_keys();
-    cleanse_unwrapped();
 
     // PHASE 2 (Commit Point): Atomically publish manifest.json pointing to new_gen!
     Manifest restored_manifest{};
@@ -1443,9 +1599,152 @@ Status BackupStore::restore(FileSystem &fs,
         out_result->db_uuid = bm.db_uuid;
         out_result->new_generation_id = new_gen;
         out_result->checkpoint_lsn = bm.checkpoint_lsn;
-        out_result->restored_segments = bm.segments.size();
+        out_result->restored_segments = logs.size();
+        out_result->last_lsn = restored_lsn;
+        out_result->last_commit_us = last_commit_us;
         out_result->quarantined_bytes = quarantined_bytes;
         out_result->quarantine_subdir = q_subdir_name;
+    }
+    return Status::Ok();
+}
+
+Status BackupStore::verify(FileSystem &fs,
+                           const std::string &backup_dir,
+                           KeyProvider *kek_provider,
+                           BackupManifest *out_manifest) {
+    OpenedBackup backup;
+    Status st = open_backup(fs, backup_dir, kek_provider, &backup);
+    if (!st.ok()) return st;
+    std::vector<std::uint8_t> checkpoint;
+    st = read_backup_checkpoint(fs, backup_dir, backup.bm, &checkpoint);
+    if (!st.ok()) return st;
+    std::vector<LogFile> logs;
+    std::uint64_t generation = 0, last_commit_us = 0;
+    st = plan_log(fs, backup_dir, *kek_provider, RestoreOptions{}, &backup, &logs, &generation, &last_commit_us);
+    if (st.ok() && out_manifest != nullptr) *out_manifest = backup.bm;
+    return st;
+}
+
+std::string BackupStore::archive_folder(const std::string &archive_dir, const ugarit_uuid_t &db_uuid) {
+    return join_path(archive_dir, to_lower_hex(db_uuid.bytes, sizeof(db_uuid.bytes)));
+}
+
+Status BackupStore::archive_segment(FileSystem &fs,
+                                    const std::string &data_dir,
+                                    const std::string &archive_dir,
+                                    const LocalKeyStore &keystore,
+                                    KeyProvider *kek_provider,
+                                    const std::string &kek_id,
+                                    const Manifest &manifest,
+                                    const SealedSegmentInfo &segment) {
+    if (kek_provider == nullptr || kek_id.empty() || kek_id.find('\n') != std::string::npos) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "KEK provider unavailable for the archive");
+    }
+    const auto folder = archive_folder(archive_dir, manifest.db_uuid);
+    const auto name = WalEngine::format_segment_filename(manifest.generation_id, segment.seg_num);
+    std::vector<std::uint8_t> bytes;
+    Status st = read_entire_file(fs, join_path(data_dir, name), &bytes);
+    if (!st.ok()) return st;
+    std::string sha;
+    st = sha256_hex_bytes(bytes, &sha);
+    if (!st.ok()) return st;
+    if (sha != segment.sha256_hex) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Segment SHA-256 mismatch while archiving: " + name);
+    }
+    st = fs.create_directories(folder);
+    if (!st.ok()) return st;
+
+    bool present = false;
+    st = fs.exists(join_path(folder, name), &present);
+    if (!st.ok()) return st;
+    std::vector<std::uint8_t> copy;
+    if (present) {
+        st = read_entire_file(fs, join_path(folder, name), &copy);
+        if (!st.ok()) return st;
+        if (copy == bytes) return Status::Ok();
+        // A copy of this database, started from the same backup, uses the same archive.
+        return Status::Error(UGARIT_ERR_ALREADY_EXISTS, StatusDetail::NONE, "The archive holds another log file " + name);
+    }
+
+    // Keys and MAC first: a segment in the archive can always be read.
+    auto key_ids = segment_key_ids(bytes);
+    key_ids.insert(manifest.active_key_id);
+    for (const auto kid : key_ids) {
+        const auto key_name = archive_key_name(manifest.generation_id, kid);
+        st = fs.exists(join_path(folder, key_name), &present);
+        if (!st.ok()) return st;
+        if (present && kid != manifest.active_key_id) continue;
+        std::array<std::uint8_t, 32> mk{};
+        st = keystore.get_master_key(kid, &mk);
+        if (!st.ok()) return st;
+        if (!present) {
+            std::vector<std::uint8_t> plain(mk.begin(), mk.end()), wrapped;
+            st = kek_provider->wrap_key(kek_id, plain, &wrapped);
+            ugarit_crypto_cleanse(plain.data(), plain.size());
+            if (st.ok()) {
+                const auto text = kek_id + "\n" + to_lower_hex(wrapped.data(), wrapped.size());
+                st = write_atomic_file(fs, folder, key_name, reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
+            }
+        }
+        if (st.ok() && kid == manifest.active_key_id) {
+            std::string mac;
+            st = archive_mac(mk, manifest.db_uuid, manifest.generation_id, segment.seg_num, bytes, &mac);
+            if (st.ok()) {
+                const auto text = std::to_string(kid) + " " + mac;
+                st = write_atomic_file(fs, folder, name + ".hmac", reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
+            }
+        }
+        ugarit_crypto_cleanse(mk.data(), mk.size());
+        if (!st.ok()) return st;
+    }
+    st = write_atomic_file(fs, folder, name, bytes.data(), bytes.size());
+    if (!st.ok()) return st;
+    st = read_entire_file(fs, join_path(folder, name), &copy);
+    if (st.ok() && copy != bytes) {
+        (void)fs.remove_file(join_path(folder, name));
+        return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "The archive did not keep the log file " + name);
+    }
+    return st;
+}
+
+Status BackupStore::rewrap_archive(FileSystem &fs,
+                                   const std::string &archive_folder,
+                                   KeyProvider *old_kek_provider,
+                                   KeyProvider *new_kek_provider,
+                                   const std::string &new_kek_id) {
+    if (old_kek_provider == nullptr || new_kek_provider == nullptr || new_kek_id.empty() ||
+        new_kek_id.find('\n') != std::string::npos) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "KEK provider unavailable for rewrap");
+    }
+    std::vector<std::string> names;
+    Status st = fs.list_dir(archive_folder, &names);
+    if (!st.ok()) return st;
+    // All keys must open before the first one is replaced.
+    std::vector<std::pair<std::string, std::string>> rewrapped;
+    for (const auto &name : names) {
+        if (!name.starts_with("key-") || !name.ends_with(".wrapped")) continue;
+        std::vector<std::uint8_t> bytes, blob;
+        st = read_entire_file(fs, join_path(archive_folder, name), &bytes);
+        if (!st.ok()) return st;
+        std::string kek_id;
+        if (!split_last(text_of(bytes), '\n', &kek_id, &blob)) return corrupt_archive(name);
+        std::array<std::uint8_t, 32> key{};
+        // Run again after a stop, some keys may have the new KEK already.
+        st = unwrap_master_key(kek_id == new_kek_id ? *new_kek_provider : *old_kek_provider, kek_id, blob, 0U, &key);
+        if (!st.ok()) return st;
+        std::vector<std::uint8_t> plain(key.begin(), key.end()), wrapped;
+        st = new_kek_provider->wrap_key(new_kek_id, plain, &wrapped);
+        ugarit_crypto_cleanse(plain.data(), plain.size());
+        ugarit_crypto_cleanse(key.data(), key.size());
+        if (!st.ok()) return st;
+        rewrapped.emplace_back(name, new_kek_id + "\n" + to_lower_hex(wrapped.data(), wrapped.size()));
+    }
+    if (rewrapped.empty()) {
+        return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "The folder holds no archived keys: " + archive_folder);
+    }
+    for (const auto &[name, text] : rewrapped) {
+        st = write_atomic_file(fs, archive_folder, name, reinterpret_cast<const std::uint8_t *>(text.data()), text.size());
+        if (!st.ok()) return st;
     }
     return Status::Ok();
 }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 11.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 12.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -103,6 +103,8 @@ add_library(ugarit_framework STATIC
     src/cpp/checkpoint.cpp
     src/cpp/backup_store.cpp
     src/cpp/lock_manager.cpp
+    src/cpp/lz.cpp
+    src/cpp/page_store.cpp
     src/cpp/mvcc.cpp
     src/cpp/catalog.cpp
     src/cpp/auth.cpp
@@ -144,7 +146,7 @@ endif()
 
 if(UGARIT_ENABLE_PKCS11)
     target_compile_definitions(ugarit_framework PRIVATE UGARIT_HAS_PKCS11=1)
-    if(NOT WIN32)
+    if(NOT WIN32 AND UGARIT_FRAMEWORK_BUILD_TESTS)
         find_library(UGARIT_SOFTHSM2_LIB NAMES softhsm2 PATH_SUFFIXES softhsm)
         if(NOT UGARIT_SOFTHSM2_LIB)
             message(FATAL_ERROR
@@ -375,6 +377,33 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
     target_link_libraries(c6_mvcc_catalog_test PRIVATE ugarit_framework)
     target_compile_options(c6_mvcc_catalog_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
     add_test(NAME c6_mvcc_catalog_test COMMAND c6_mvcc_catalog_test)
+
+    add_executable(c6_page_store_test tests/test_page_store.cpp)
+    set_target_properties(c6_page_store_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c6_page_store_test PRIVATE ugarit_framework)
+    target_compile_options(c6_page_store_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    # One test for each part, so that they run side by side.
+    foreach(part lz random_changes_1 random_changes_2 random_changes_3 random_changes_4 random_changes_5 random_changes_6
+                 file_does_not_grow power_loss damage_and_keys new_key readers_and_writer)
+        add_test(NAME c6_page_store_test_${part} COMMAND c6_page_store_test ${part})
+    endforeach()
+
+    add_executable(c6_mvcc_pages_test tests/test_mvcc_pages.cpp)
+    set_target_properties(c6_mvcc_pages_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_link_libraries(c6_mvcc_pages_test PRIVATE ugarit_framework)
+    target_compile_options(c6_mvcc_pages_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    foreach(part same_as_memory_1 same_as_memory_2 same_as_memory_3 same_as_memory_4
+                 old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file in_use)
+        add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
+    endforeach()
 
     add_executable(c7_tls_scram_wire_test tests/test_tls_scram_wire.cpp)
     set_target_properties(c7_tls_scram_wire_test PROPERTIES

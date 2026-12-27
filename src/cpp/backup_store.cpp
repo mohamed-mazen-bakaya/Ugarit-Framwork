@@ -240,6 +240,44 @@ Status write_atomic_file(FileSystem &fs,
     return fs.sync_dir(dir);
 }
 
+// Reads a file of any size in parts and gives its digest. With a folder it also writes a copy.
+Status hash_or_copy_file(FileSystem &fs, const std::string &path, const std::string &dir, const std::string &filename,
+                         std::string *out_sha, std::uint64_t *out_bytes) {
+    std::unique_ptr<FileHandle> from, to;
+    Status st = fs.open(path, OpenOptions{.read = true}, &from);
+    std::uint64_t size = 0;
+    if (st.ok()) st = from->file_size(&size);
+    if (!st.ok()) return st;
+    const std::string target = join_path(dir, filename);
+    if (!dir.empty()) {
+        st = fs.open(target + ".tmp", OpenOptions{.read = true, .write = true, .create = true, .truncate = true}, &to);
+        if (!st.ok()) return st;
+    }
+    ugarit_sha256_ctx_t *raw = nullptr;
+    if (ugarit_sha256_init(&raw) != UGARIT_OK) return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "SHA-256 failed");
+    const std::unique_ptr<ugarit_sha256_ctx_t, decltype(&ugarit_sha256_free)> sha(raw, &ugarit_sha256_free);
+    std::vector<std::uint8_t> part(std::size_t{4} << 20U);
+    for (std::uint64_t at = 0; at < size;) {
+        const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(part.size(), size - at));
+        std::size_t got = 0;
+        st = from->pread(at, part.data(), wanted, &got);
+        if (st.ok() && got != wanted) st = Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "Short read on " + path);
+        if (st.ok() && ugarit_sha256_update(sha.get(), part.data(), got) != UGARIT_OK) st = Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "SHA-256 failed");
+        if (st.ok() && to) st = to->pwrite(at, part.data(), got);
+        if (!st.ok()) return st;
+        at += got;
+    }
+    std::array<std::uint8_t, 32> digest{};
+    if (ugarit_sha256_final(sha.get(), digest.data()) != UGARIT_OK) return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "SHA-256 failed");
+    *out_sha = to_lower_hex(digest.data(), digest.size());
+    if (out_bytes != nullptr) *out_bytes = size;
+    if (!to) return Status::Ok();
+    st = to->fsync();
+    if (st.ok()) st = to->close();
+    if (st.ok()) st = fs.atomic_replace(target + ".tmp", target);
+    return st.ok() ? fs.sync_dir(dir) : st;
+}
+
 bool parse_wal_filename(const std::string &name, std::uint64_t *out_gen, std::uint64_t *out_seg) {
     if (name.rfind("wal-", 0) != 0 || name.size() < 10 || name.substr(name.size() - 4) != ".log") {
         return false;
@@ -274,6 +312,11 @@ std::string serialize_backup_manifest_body(const BackupManifest &bm) {
     os << "  \"checkpoint_file\": \"" << json_escape(bm.checkpoint_file) << "\",\n";
     os << "  \"checkpoint_sha256\": \"" << json_escape(bm.checkpoint_sha256) << "\",\n";
     os << "  \"checkpoint_bytes\": " << bm.checkpoint_bytes << ",\n";
+    if (!bm.pages_file.empty()) { // Backups without pages stay as they were.
+        os << "  \"pages_file\": \"" << json_escape(bm.pages_file) << "\",\n";
+        os << "  \"pages_sha256\": \"" << json_escape(bm.pages_sha256) << "\",\n";
+        os << "  \"pages_bytes\": " << bm.pages_bytes << ",\n";
+    }
     os << "  \"last_durable_lsn\": " << bm.last_durable_lsn << ",\n";
     os << "  \"active_key_id\": " << bm.active_key_id << ",\n";
     os << "  \"kek_id\": \"" << json_escape(bm.kek_id) << "\",\n";
@@ -391,6 +434,14 @@ Status parse_backup_manifest(const std::string &json, BackupManifest *out) {
             if (!parse_json_string(json, &pos, &bm.checkpoint_sha256)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad checkpoint_sha256");
         } else if (key == "checkpoint_bytes") {
             if (!parse_json_u64(json, &pos, &bm.checkpoint_bytes)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad checkpoint_bytes");
+        } else if (key == "pages_file") {
+            if (!parse_json_string(json, &pos, &bm.pages_file) || bm.pages_file.empty() || !is_safe_filename(bm.pages_file)) {
+                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad or unsafe pages_file");
+            }
+        } else if (key == "pages_sha256") {
+            if (!parse_json_string(json, &pos, &bm.pages_sha256)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad pages_sha256");
+        } else if (key == "pages_bytes") {
+            if (!parse_json_u64(json, &pos, &bm.pages_bytes)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad pages_bytes");
         } else if (key == "last_durable_lsn") {
             if (!parse_json_u64(json, &pos, &bm.last_durable_lsn)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad last_durable_lsn");
         } else if (key == "active_key_id") {
@@ -846,6 +897,13 @@ Status read_backup_checkpoint(FileSystem &fs, const std::string &backup_dir, con
     if (!st.ok() || sha != bm.checkpoint_sha256) {
         return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup checkpoint SHA-256 mismatch");
     }
+    if (bm.pages_file.empty()) return Status::Ok();
+    std::uint64_t bytes = 0;
+    st = hash_or_copy_file(fs, join_path(backup_dir, bm.pages_file), {}, {}, &sha, &bytes);
+    if (!st.ok()) return st;
+    if (sha != bm.pages_sha256 || bytes != bm.pages_bytes) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup page file SHA-256 mismatch");
+    }
     return Status::Ok();
 }
 
@@ -1086,6 +1144,10 @@ Status plan_log(FileSystem &fs, const std::string &backup_dir, KeyProvider &prov
     return Status::Ok();
 }
 
+bool is_pages_file(const std::string &name) {
+    return name.starts_with("pages-") && (name.ends_with(".dat") || name.ends_with(".dat.new") || name.ends_with(".dat.tmp"));
+}
+
 bool is_prior_gen_wal_or_ckpt(const std::string &name, std::uint64_t new_gen) {
     std::uint64_t g = 0;
     std::uint64_t s = 0;
@@ -1096,6 +1158,7 @@ bool is_prior_gen_wal_or_ckpt(const std::string &name, std::uint64_t new_gen) {
     if (name.rfind("checkpoint-", 0) == 0 && name.rfind(new_ckpt_prefix, 0) != 0) {
         return true;
     }
+    if (is_pages_file(name)) return !name.starts_with(CheckpointStore::format_pages_filename(new_gen));
     return false;
 }
 
@@ -1170,7 +1233,7 @@ Status BackupStore::create_backup(FileSystem &fs,
     }
 
     BackupManifest bm{};
-    bm.format_version = 1U;
+    bm.format_version = manifest.format_version;
     bm.db_uuid = manifest.db_uuid;
     bm.source_generation_id = manifest.generation_id;
     bm.checkpoint_lsn = manifest.checkpoint_lsn;
@@ -1193,6 +1256,14 @@ Status BackupStore::create_backup(FileSystem &fs,
         bm.checkpoint_sha256 = ck_meta.sha256_hex;
         bm.checkpoint_bytes = ck_meta.payload_bytes;
         bm.last_durable_lsn = std::max(bm.last_durable_lsn, manifest.checkpoint_lsn);
+        if (manifest.format_version == 2U) {
+            // With its own name, so that an earlier backup in the folder is whole until this one is.
+            const std::string name = "pages-" + std::to_string(manifest.generation_id) + "-" + std::to_string(manifest.checkpoint_lsn) + ".dat";
+            st = hash_or_copy_file(fs, join_path(source_data_dir, CheckpointStore::format_pages_filename(manifest.generation_id)),
+                                   backup_dir, name, &bm.pages_sha256, &bm.pages_bytes);
+            if (!st.ok()) return st;
+            bm.pages_file = name;
+        }
     }
 
     std::set<std::uint32_t> referenced_key_ids;
@@ -1290,6 +1361,14 @@ Status BackupStore::create_backup(FileSystem &fs,
         reinterpret_cast<const std::uint8_t *>(serialized.data()), serialized.size());
     if (!st.ok()) return st;
 
+    // The page files of earlier backups belong to no manifest any more.
+    std::vector<std::string> names;
+    if (!bm.pages_file.empty() && fs.list_dir(backup_dir, &names).ok()) {
+        for (const auto &name : names) {
+            if (is_pages_file(name) && name != bm.pages_file) (void)fs.remove_file(join_path(backup_dir, name));
+        }
+    }
+
     if (out_manifest != nullptr) {
         *out_manifest = std::move(bm);
     }
@@ -1329,7 +1408,7 @@ Status BackupStore::restore(FileSystem &fs,
     std::uint64_t last_commit_us = 0;
     st = plan_log(fs, backup_dir, *kek_provider, opts, &backup, &logs, &newest_gen, &last_commit_us);
     if (!st.ok()) return st;
-    std::uint64_t required_bytes = 65536ULL + ck_payload.size();
+    std::uint64_t required_bytes = 65536ULL + ck_payload.size() + bm.pages_bytes;
     std::uint64_t restored_lsn = bm.checkpoint_lsn;
     for (const auto &file : logs) {
         required_bytes += file.kept_bytes;
@@ -1418,6 +1497,16 @@ Status BackupStore::restore(FileSystem &fs,
             bm.checkpoint_sha256.size());
         if (!st.ok()) return st;
         staged_new_files.push_back(new_ck_file + ".sha256");
+        if (!bm.pages_file.empty()) {
+            const std::string name = CheckpointStore::format_pages_filename(new_gen);
+            std::string sha;
+            st = hash_or_copy_file(fs, join_path(backup_dir, bm.pages_file), target_data_dir, name + ".new", &sha, nullptr);
+            if (!st.ok()) return st;
+            if (sha != bm.pages_sha256) {
+                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "The page file changed during restore");
+            }
+            staged_new_files.push_back(name);
+        }
     }
 
     for (const auto &file : logs) {
@@ -1497,7 +1586,7 @@ Status BackupStore::restore(FileSystem &fs,
 
     // PHASE 2 (Commit Point): Atomically publish manifest.json pointing to new_gen!
     Manifest restored_manifest{};
-    restored_manifest.format_version = 1U;
+    restored_manifest.format_version = bm.format_version;
     restored_manifest.db_uuid = bm.db_uuid;
     restored_manifest.generation_id = new_gen;
     restored_manifest.checkpoint_lsn = bm.checkpoint_lsn;
@@ -1563,6 +1652,14 @@ Status BackupStore::restore(FileSystem &fs,
             }
 
             for (const auto &pf : prior_wal_ckpt_files) {
+                if (is_pages_file(pf)) { // Can be large
+                    std::string sha;
+                    std::uint64_t bytes = 0;
+                    st = hash_or_copy_file(fs, join_path(target_data_dir, pf), qsub, pf, &sha, &bytes);
+                    if (!st.ok()) return st;
+                    quarantined_bytes += bytes;
+                    continue;
+                }
                 std::vector<std::uint8_t> pbytes;
                 st = read_entire_file(fs, join_path(target_data_dir, pf), &pbytes);
                 if (!st.ok()) return st;

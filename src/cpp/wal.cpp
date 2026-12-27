@@ -1,5 +1,6 @@
 #include "ugarit/framework/wal.hpp"
 
+#include "ugarit/framework/checkpoint.hpp"
 #include "ugarit/framework/crypto_openssl.h"
 
 #include <algorithm>
@@ -305,7 +306,7 @@ Status WalEngine::init_fresh(
     LocalKeyStore *ks,
     const std::string &data_dir,
     const ugarit_uuid_t &db_uuid,
-    const WalConfig & /*cfg*/) {
+    const WalConfig &cfg) {
     if (!fs || !ks || data_dir.empty()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid WalEngine::init_fresh args");
     }
@@ -370,7 +371,7 @@ Status WalEngine::init_fresh(
     if (!st.ok()) return st;
 
     Manifest m{};
-    m.format_version = 1U;
+    m.format_version = cfg.new_format_version;
     m.db_uuid = db_uuid;
     m.generation_id = 1ULL;
     m.checkpoint_lsn = 0ULL;
@@ -408,6 +409,7 @@ Status WalEngine::recover_streaming(
             const std::string gen_str = std::to_string(m.generation_id);
             const std::string wal_prefix = "wal-" + gen_str + "-";
             const std::string ck_prefix = "checkpoint-" + gen_str + "-";
+            const std::string pages_name = CheckpointStore::format_pages_filename(m.generation_id);
             const std::string ks_staged = "keystore-" + gen_str + ".dat.new";
             const std::string s0_staged = "wal_acked-" + gen_str + ".slot0.new";
             const std::string s1_staged = "wal_acked-" + gen_str + ".slot1.new";
@@ -423,7 +425,7 @@ Status WalEngine::recover_streaming(
                     target_base = "wal_acked.slot1";
                 } else {
                     const std::string base = name.substr(0, name.size() - 4);
-                    if (base.rfind(wal_prefix, 0) == 0 || base.rfind(ck_prefix, 0) == 0) {
+                    if (base.rfind(wal_prefix, 0) == 0 || base.rfind(ck_prefix, 0) == 0 || base == pages_name) {
                         target_base = base;
                     }
                 }
@@ -1328,6 +1330,22 @@ Status WalEngine::rotate_active_key(std::uint32_t *out_new_key_id) {
     return Status::Ok();
 }
 
+Status WalEngine::retire_old_keys() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!open_ || poisoned_) {
+        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "WAL not open");
+    }
+    // The manifest first: it must not name a key that is gone.
+    Manifest next_m = manifest_;
+    const auto active = manifest_.active_key_id;
+    if (std::erase_if(next_m.wal_key_ring, [&](const KeyRingEntry &entry) { return entry.key_id != active; }) != 0U) {
+        const Status st = ManifestStore::publish(fs_, data_dir_, next_m);
+        if (!st.ok()) return st;
+        manifest_ = std::move(next_m);
+    }
+    return ks_->prune_retired_keys(active, {active});
+}
+
 Status WalEngine::seal_active_segment() {
     std::lock_guard<std::mutex> lk(mu_);
     if (open_ && !poisoned_ && last_lsn_ < active_seg_base_lsn_) {
@@ -1413,7 +1431,8 @@ Status WalEngine::seal_active_segment_locked() {
     return Status::Ok();
 }
 
-Status WalEngine::record_checkpoint(std::uint64_t checkpoint_lsn, const std::string &checkpoint_sha256) {
+Status WalEngine::record_checkpoint(std::uint64_t checkpoint_lsn, const std::string &checkpoint_sha256,
+                                    std::uint32_t format_version) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!open_) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "WalEngine not open");
@@ -1437,10 +1456,16 @@ Status WalEngine::record_checkpoint(std::uint64_t checkpoint_lsn, const std::str
     if (!checkpoint_sha256.empty()) {
         next_m.checkpoint_sha256 = checkpoint_sha256;
     }
+    if (format_version != 0U) next_m.format_version = format_version;
     Status st = ManifestStore::publish(fs_, data_dir_, next_m);
     if (!st.ok()) return st;
     manifest_ = std::move(next_m);
     return Status::Ok();
+}
+
+std::uint32_t WalEngine::max_batch_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return cfg_.max_group_commit_batch_bytes;
 }
 
 Status WalEngine::clean_shutdown() {

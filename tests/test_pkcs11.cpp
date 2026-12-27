@@ -1,7 +1,9 @@
 #include "ugarit/framework/crypto_openssl.h"
 #include "ugarit/framework/keystore.hpp"
 
+#include <algorithm>
 #include <array>
+#include <memory>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -108,6 +110,62 @@ int main(int argc, char **argv) {
             std::cerr << "kek_id binding mismatch was not rejected\n";
             return 1;
         }
+    }
+
+    // The key of the device protects the key store of a database.
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ugarit_c3_p11_keystore";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        HostFileSystem fs;
+        const auto bytes = [&] {
+            std::unique_ptr<FileHandle> file;
+            std::uint64_t size = 0;
+            std::vector<std::uint8_t> out;
+            if (!fs.open((dir / "keystore.dat").string(), OpenOptions{.read = true}, &file).ok() || !file->file_size(&size).ok()) return out;
+            out.resize(size);
+            std::size_t got = 0;
+            if (!file->pread(0, out.data(), out.size(), &got).ok()) out.clear();
+            return out;
+        };
+        const auto write = [&](const std::vector<std::uint8_t> &data) {
+            std::unique_ptr<FileHandle> file;
+            return fs.open((dir / "keystore.dat").string(), OpenOptions{.read = true, .write = true, .truncate = true}, &file).ok() &&
+                   file->pwrite(0, data.data(), data.size()).ok() && file->fsync().ok();
+        };
+        const auto device = std::make_shared<Pkcs11KeyProvider>(hex_id_uri, std::vector<AllowedPkcs11Module>{{mod_path, mod_sha}}, false);
+        ugarit_uuid_t uuid{};
+        KeyRingEntry entry{};
+        std::array<std::uint8_t, 32> master{}, found{};
+        const auto check = [](bool good, const char *what) {
+            if (!good) std::cerr << "Key store with a device: " << what << '\n';
+            return good;
+        };
+        const auto has = [&](const std::vector<std::uint8_t> &file) { return std::search(file.begin(), file.end(), master.begin(), master.end()) != file.end(); };
+        LocalKeyStore plain(&fs, dir.string(), KeyStoreProtection::FILE_0600);
+        if (!check(plain.init_fresh(uuid, 1, &entry).ok() && plain.get_master_key(1, &master).ok() && has(bytes()), "a plain one")) return 1;
+        // A file from before gets the protection with the next load.
+        LocalKeyStore with(&fs, dir.string(), KeyStoreProtection::FILE_0600);
+        with.set_protector(device, "hsm-1");
+        if (!check(with.load().ok() && with.get_master_key(1, &found).ok() && found == master, "load")) return 1;
+        const auto sealed = bytes();
+        if (!check(!sealed.empty() && !has(sealed), "the key is in the file")) return 1;
+        if (!check(with.rotate_wal_key(uuid, 1, &entry).ok() && entry.key_id == 2U && with.load().ok() && with.list_keys().size() == 2U, "a second key")) return 1;
+        LocalKeyStore without(&fs, dir.string(), KeyStoreProtection::FILE_0600);
+        if (!check(without.load().detail == StatusDetail::KEK_UNAVAILABLE, "opens without the device")) return 1;
+        LocalKeyStore wrong(&fs, dir.string(), KeyStoreProtection::FILE_0600);
+        wrong.set_protector(std::make_shared<Pkcs11KeyProvider>("pkcs11:token=ugarit-hsm;object=ugarit-kek?pin-value=000000&module-path=" + mod_path,
+                                                                std::vector<AllowedPkcs11Module>{{mod_path, mod_sha}}, false), "hsm-1");
+        if (!check(!wrong.load().ok(), "opens with a wrong PIN")) return 1;
+        for (std::size_t i = 0; i < sealed.size(); ++i) {
+            auto changed = sealed;
+            changed[i] ^= 1U;
+            LocalKeyStore damaged(&fs, dir.string(), KeyStoreProtection::FILE_0600);
+            damaged.set_protector(device, "hsm-1");
+            if (!check(write(changed) && !damaged.load().ok(), "a changed byte is not noticed")) return 1;
+        }
+        if (!check(write(sealed) && with.load().ok() && with.protect_with(nullptr, "").ok() && without.load().ok() && has(bytes()), "without the device again")) return 1;
+        std::filesystem::remove_all(dir, ec);
     }
 
     // 5. Wrong token label rejected

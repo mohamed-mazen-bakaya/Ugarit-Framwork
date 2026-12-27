@@ -20,7 +20,7 @@ struct SealedSegmentInfo {
 };
 
 struct Manifest {
-    std::uint32_t format_version = 1U;
+    std::uint32_t format_version = 1U; // With 2 the checkpoint is a tree in the page file.
     ugarit_uuid_t db_uuid{};
     std::uint64_t generation_id = 1ULL;
     std::uint64_t checkpoint_lsn = 0ULL;

@@ -66,6 +66,8 @@ class CheckpointStore {
 public:
     static std::string format_checkpoint_filename(std::uint64_t generation_id,
                                                   std::uint64_t checkpoint_lsn);
+    // The data of a database with format 2. Only checkpoints write to it.
+    static std::string format_pages_filename(std::uint64_t generation_id);
 
     static Status create_checkpoint(FileSystem &fs,
                                     const std::string &data_dir,
@@ -90,7 +92,8 @@ public:
                                 const std::string &data_dir,
                                 const CheckpointLeaseManager &leases,
                                 std::uint64_t now_epoch_s,
-                                OrphanSweepResult *out_result);
+                                OrphanSweepResult *out_result,
+                                const WalEngine *wal = nullptr);
 };
 
 } // namespace ugarit::framework

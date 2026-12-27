@@ -6,6 +6,7 @@
 
 #include "ugarit/framework/crypto_openssl.h"
 #include "ugarit/framework/manifest.hpp"
+#include "ugarit/framework/mvcc.hpp"
 #include "ugarit/framework/wal.hpp"
 
 namespace ugarit::framework {
@@ -191,6 +192,10 @@ std::string CheckpointStore::format_checkpoint_filename(
            std::to_string(checkpoint_lsn) + ".dat";
 }
 
+std::string CheckpointStore::format_pages_filename(std::uint64_t generation_id) {
+    return "pages-" + std::to_string(generation_id) + ".dat";
+}
+
 Status CheckpointStore::create_checkpoint(FileSystem &fs,
                                           const std::string &data_dir,
                                           std::uint64_t target_lsn,
@@ -203,8 +208,11 @@ Status CheckpointStore::create_checkpoint(FileSystem &fs,
         if (!lst.ok()) return lst;
     }
 
+    // An engine that is open can replace the file at any time.
     Manifest manifest;
-    Status st = ManifestStore::load(&fs, data_dir, &manifest);
+    Status st = Status::Ok();
+    if (wal != nullptr) manifest = wal->manifest();
+    else st = ManifestStore::load(&fs, data_dir, &manifest);
     if (!st.ok()) return st;
 
     if (target_lsn < manifest.checkpoint_lsn) {
@@ -217,6 +225,10 @@ Status CheckpointStore::create_checkpoint(FileSystem &fs,
     }
 
     if (target_lsn == manifest.checkpoint_lsn) {
+        // The root that is stored stays the one to start from, so its pages must not be given away.
+        if (PageCheckpoint::is_one(payload)) {
+            return Status::Error(UGARIT_ERR_ALREADY_EXISTS, StatusDetail::NONE, "Nothing was committed since the last checkpoint");
+        }
         if (out_meta != nullptr) {
             out_meta->db_uuid = manifest.db_uuid;
             out_meta->generation_id = manifest.generation_id;
@@ -275,9 +287,11 @@ Status CheckpointStore::create_checkpoint(FileSystem &fs,
     st = fs.sync_dir(data_dir);
     if (!st.ok()) return st;
 
+    const std::uint32_t format = PageCheckpoint::is_one(payload) ? 2U : 1U;
     if (wal != nullptr) {
-        st = wal->record_checkpoint(target_lsn, sha_hex);
+        st = wal->record_checkpoint(target_lsn, sha_hex, format);
     } else {
+        manifest.format_version = format;
         manifest.checkpoint_lsn = target_lsn;
         manifest.checkpoint_sha256 = sha_hex;
         st = ManifestStore::publish(&fs, data_dir, manifest);
@@ -372,9 +386,12 @@ Status CheckpointStore::sweep_orphans(FileSystem &fs,
                                       const std::string &data_dir,
                                       const CheckpointLeaseManager &leases,
                                       std::uint64_t now_epoch_s,
-                                      OrphanSweepResult *out_result) {
+                                      OrphanSweepResult *out_result,
+                                      const WalEngine *wal) {
     Manifest manifest;
-    Status st = ManifestStore::load(&fs, data_dir, &manifest);
+    Status st = Status::Ok();
+    if (wal != nullptr) manifest = wal->manifest();
+    else st = ManifestStore::load(&fs, data_dir, &manifest);
     if (!st.ok()) return st;
 
     std::string active_ckpt = manifest.checkpoint_lsn > 0

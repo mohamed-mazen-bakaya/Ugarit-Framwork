@@ -229,7 +229,7 @@ Status ManifestStore::from_json(std::string_view json, Manifest *out_manifest) {
         }
         if (key == "format_version") {
             std::uint64_t v = 0;
-            if (!cur.parse_uint64(&v) || v != 1ULL) {
+            if (!cur.parse_uint64(&v) || (v != 1ULL && v != 2ULL)) {
                 return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Unsupported manifest format_version");
             }
             m.format_version = static_cast<std::uint32_t>(v);

@@ -42,6 +42,7 @@ struct WalConfig {
     std::uint32_t idle_attestation_timeout_ms = 2000U;
     std::uint64_t max_total_wal_bytes = 32ULL * 1024ULL * 1024ULL * 1024ULL;
     bool is_standby = false;
+    std::uint32_t new_format_version = 1U; // Of a database that init_fresh makes
 };
 
 struct WalRecordInput {
@@ -117,18 +118,23 @@ public:
 
     [[nodiscard]] Status write_attestation_batch();
     [[nodiscard]] Status rotate_active_key(std::uint32_t *out_new_key_id = nullptr);
+    // Forgets all keys but the active one, also in the key store. For when no file of the
+    // log or of the data needs them any more.
+    [[nodiscard]] Status retire_old_keys();
     // Does nothing if the segment has no records.
     [[nodiscard]] Status seal_active_segment();
     // Takes sealed segments up to this number, whose files are gone, out of the manifest.
     [[nodiscard]] Status forget_sealed_segments(std::uint64_t last_seg_num);
     [[nodiscard]] Status record_checkpoint(
         std::uint64_t checkpoint_lsn,
-        const std::string &checkpoint_sha256 = {});
+        const std::string &checkpoint_sha256 = {},
+        std::uint32_t format_version = 0U); // 0: as before
     [[nodiscard]] Status clean_shutdown();
 
     [[nodiscard]] bool is_open() const;
     [[nodiscard]] bool is_poisoned() const;
     [[nodiscard]] std::uint64_t last_lsn() const;
+    [[nodiscard]] std::uint32_t max_batch_bytes() const;
     [[nodiscard]] Manifest manifest() const;
 
 private:

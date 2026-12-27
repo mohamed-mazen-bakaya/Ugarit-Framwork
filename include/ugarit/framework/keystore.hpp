@@ -176,11 +176,24 @@ public:
 
     ~LocalKeyStore();
 
+    // The file is encrypted with a key that only this provider can unwrap, such as one with a
+    // PKCS#11 device. A file without this protection gets it with the next load. Set before that.
+    void set_protector(std::shared_ptr<KeyProvider> protector, std::string kek_id);
+    // Replaces the protection of a loaded key store. A null provider removes it.
+    [[nodiscard]] Status protect_with(std::shared_ptr<KeyProvider> protector, std::string kek_id);
+
     [[nodiscard]] static Status derive_wal_gen_key(
         const std::array<std::uint8_t, 32> &master_key,
         const ugarit_uuid_t &db_uuid,
         std::uint64_t generation_id,
         std::array<std::uint8_t, 32> *out_gen_key);
+
+    // A key for data. It stays the same after a restore, which changes the generation.
+    [[nodiscard]] static Status derive_data_key(
+        const std::array<std::uint8_t, 32> &master_key,
+        const ugarit_uuid_t &db_uuid,
+        std::string_view purpose,
+        std::array<std::uint8_t, 32> *out_key);
 
     [[nodiscard]] static Status compute_wal_key_kcv(
         const std::array<std::uint8_t, 32> &master_key,
@@ -242,10 +255,14 @@ private:
     [[nodiscard]] std::string keystore_file_path() const;
     [[nodiscard]] std::string keystore_tmp_path() const;
     [[nodiscard]] Status persist() const;
+    [[nodiscard]] Status seal(const std::vector<std::uint8_t> &plain, std::vector<std::uint8_t> *out) const;
+    [[nodiscard]] Status unseal(const std::vector<std::uint8_t> &sealed, std::vector<std::uint8_t> *out_plain, std::string *out_kek_id) const;
 
     FileSystem *fs_ = nullptr;
     std::string keystore_dir_;
     KeyStoreProtection protection_ = KeyStoreProtection::AUTO;
+    std::shared_ptr<KeyProvider> protector_;
+    std::string protector_kek_id_;
     std::array<std::uint8_t, 32> fake_salt_secret_{};
     std::map<std::uint32_t, KeyRecord> keys_;
     std::uint32_t max_stored_key_id_ = 0;

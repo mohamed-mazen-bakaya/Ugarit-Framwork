@@ -15,6 +15,15 @@ active guard or a guarded write committed since its snapshot. The guards release
 on commit, abort, and transaction destruction. No guard is persisted in WAL or
 checkpoints. Replay and snapshot loading require a store with no active transactions.
 
+## Data on pages
+
+Framework v12 keeps data in a file of pages (`PageStore`, `MvccStore::attach_pages()`), and in memory only what is in use.
+Blocks are compressed with an LZ method of the Framework and encrypted with AES-256-GCM. A checkpoint writes what
+has changed (`write_pages()`), while transactions go on, and can move blocks to make the file smaller or
+write everything again for a new key. `WalEngine::retire_old_keys()` then forgets the old ones. Keys and values in the log are encrypted too.
+A transaction can need several batches of the log. `LocalKeyStore::set_protector()` encrypts the key store with a `KeyProvider`,
+such as `Pkcs11KeyProvider`. Databases without pages open as before.
+
 ## Bounded catalog maintenance
 
 Framework v7 includes ordered snapshot pages via

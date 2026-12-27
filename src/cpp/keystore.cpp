@@ -22,6 +22,7 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> KS_MAGIC = {'U', 'G', 'K', 'S', '0', '0', '0', '1'};
 constexpr std::array<std::uint8_t, 8> DPAPI_MAGIC = {'U', 'G', 'D', 'P', '0', '0', '0', '1'};
+constexpr std::array<std::uint8_t, 8> SEALED_MAGIC = {'U', 'G', 'K', 'D', '0', '0', '0', '1'};
 constexpr std::array<std::uint8_t, 8> WRAP_MAGIC = {'U', 'G', 'W', 'R', '0', '0', '0', '1'};
 constexpr std::array<std::uint8_t, 8> KEKFILE_MAGIC = {'U', 'G', 'K', 'F', '0', '0', '0', '1'};
 
@@ -406,6 +407,20 @@ Status LocalKeyStore::derive_wal_gen_key(
     return Status::Ok();
 }
 
+Status LocalKeyStore::derive_data_key(
+    const std::array<std::uint8_t, 32> &master_key,
+    const ugarit_uuid_t &db_uuid,
+    std::string_view purpose,
+    std::array<std::uint8_t, 32> *out_key) {
+    if (!out_key || purpose.empty()) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid derive_data_key arguments");
+    }
+    const ugarit_status_t st = ugarit_crypto_hkdf_sha256(
+        master_key.data(), master_key.size(), db_uuid.bytes, sizeof(db_uuid.bytes),
+        reinterpret_cast<const std::uint8_t *>(purpose.data()), purpose.size(), out_key->data(), out_key->size());
+    return st == UGARIT_OK ? Status::Ok() : Status::Error(st, StatusDetail::NONE, "HKDF data key failed");
+}
+
 Status LocalKeyStore::compute_wal_key_kcv(
     const std::array<std::uint8_t, 32> &master_key,
     const ugarit_uuid_t &db_uuid,
@@ -430,6 +445,77 @@ Status LocalKeyStore::compute_wal_key_kcv(
         return Status::Error(st, StatusDetail::NONE, "HMAC wal_key_kcv failed");
     }
     return Status::Ok();
+}
+
+void LocalKeyStore::set_protector(std::shared_ptr<KeyProvider> protector, std::string kek_id) {
+    protector_ = std::move(protector);
+    protector_kek_id_ = std::move(kek_id);
+}
+
+Status LocalKeyStore::protect_with(std::shared_ptr<KeyProvider> protector, std::string kek_id) {
+    if (!loaded_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "KeyStore not loaded");
+    protector_.swap(protector);
+    protector_kek_id_.swap(kek_id);
+    Status st = persist();
+    if (!st.ok()) {
+        protector_.swap(protector);
+        protector_kek_id_.swap(kek_id);
+    }
+    return st;
+}
+
+// Magic, the lengths of the name and of the wrapped key, both of them, nonce, tag, and the
+// key store encrypted with the key. All before the nonce is authenticated too.
+Status LocalKeyStore::seal(const std::vector<std::uint8_t> &plain, std::vector<std::uint8_t> *out) const {
+    std::vector<std::uint8_t> key(32U), wrapped;
+    std::array<std::uint8_t, 12> nonce{};
+    if (ugarit_crypto_random_bytes(key.data(), key.size()) != UGARIT_OK || ugarit_crypto_random_bytes(nonce.data(), nonce.size()) != UGARIT_OK) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEYSTORE_IO_OR_PERM, "RAND_bytes failed");
+    }
+    Status st = protector_->wrap_key(protector_kek_id_, key, &wrapped);
+    if (st.ok()) {
+        out->assign(16U, 0U);
+        std::memcpy(out->data(), SEALED_MAGIC.data(), 8);
+        write_le32(out->data() + 8, static_cast<std::uint32_t>(protector_kek_id_.size()));
+        write_le32(out->data() + 12, static_cast<std::uint32_t>(wrapped.size()));
+        out->insert(out->end(), protector_kek_id_.begin(), protector_kek_id_.end());
+        out->insert(out->end(), wrapped.begin(), wrapped.end());
+        const std::size_t head = out->size();
+        out->insert(out->end(), nonce.begin(), nonce.end());
+        out->resize(head + 28U + plain.size());
+        const auto code = ugarit_crypto_aes256_gcm_encrypt(key.data(), nonce.data(), out->data(), head, plain.data(), plain.size(),
+                                                           out->data() + head + 28U, out->data() + head + 12U);
+        if (code != UGARIT_OK) st = Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEYSTORE_IO_OR_PERM, "The KeyStore cannot be encrypted");
+    }
+    ugarit_crypto_cleanse(key.data(), key.size());
+    return st;
+}
+
+Status LocalKeyStore::unseal(const std::vector<std::uint8_t> &sealed, std::vector<std::uint8_t> *out_plain, std::string *out_kek_id) const {
+    if (!protector_) {
+        return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "The KeyStore is protected by a key that was not given");
+    }
+    const auto damaged = [] { return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEYSTORE_IO_OR_PERM, "Truncated KeyStore body"); };
+    if (sealed.size() < 16U) return damaged();
+    const std::size_t name = read_le32(sealed.data() + 8), length = read_le32(sealed.data() + 12);
+    if (name > sealed.size() || length > sealed.size() || sealed.size() < 16U + name + length + 28U) return damaged();
+    const std::size_t head = 16U + name + length;
+    const auto at = [&](std::size_t offset) { return sealed.begin() + static_cast<std::ptrdiff_t>(offset); };
+    out_kek_id->assign(at(16U), at(16U + name));
+    std::vector<std::uint8_t> key;
+    Status st = protector_->unwrap_key(*out_kek_id, std::vector<std::uint8_t>(at(16U + name), at(head)), &key);
+    if (st.ok() && key.size() != 32U) st = damaged();
+    if (st.ok()) {
+        out_plain->assign(sealed.size() - head - 28U, 0U);
+        const auto code = ugarit_crypto_aes256_gcm_decrypt(key.data(), sealed.data() + head, sealed.data(), head, sealed.data() + head + 28U,
+                                                           out_plain->size(), sealed.data() + head + 12U, out_plain->data());
+        if (code != UGARIT_OK) {
+            out_plain->clear();
+            st = Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KCV_MISMATCH, "The KeyStore is damaged or has another key");
+        }
+    }
+    ugarit_crypto_cleanse(key.data(), key.size());
+    return st;
 }
 
 std::string LocalKeyStore::keystore_file_path() const {
@@ -495,7 +581,13 @@ Status LocalKeyStore::persist() const {
 
     std::vector<std::uint8_t> on_disk;
     const KeyStoreProtection eff = resolve_protection(protection_);
-    if (eff == KeyStoreProtection::DPAPI_USER) {
+    if (protector_) {
+        const Status sealed = seal(plain, &on_disk);
+        if (!sealed.ok()) {
+            ugarit_crypto_cleanse(plain.data(), plain.size());
+            return sealed;
+        }
+    } else if (eff == KeyStoreProtection::DPAPI_USER) {
 #ifdef _WIN32
         DATA_BLOB in_blob{};
         in_blob.pbData = plain.data();
@@ -591,7 +683,12 @@ Status LocalKeyStore::load() {
     }
 
     std::vector<std::uint8_t> plain;
-    if (on_disk.size() >= 8U && std::memcmp(on_disk.data(), DPAPI_MAGIC.data(), 8) == 0) {
+    std::string sealed_with;
+    const bool sealed = std::memcmp(on_disk.data(), SEALED_MAGIC.data(), 8) == 0;
+    if (sealed) {
+        st = unseal(on_disk, &plain, &sealed_with);
+        if (!st.ok()) return st;
+    } else if (on_disk.size() >= 8U && std::memcmp(on_disk.data(), DPAPI_MAGIC.data(), 8) == 0) {
 #ifdef _WIN32
         DATA_BLOB in_blob{};
         in_blob.pbData = on_disk.data() + 8;
@@ -645,7 +742,7 @@ Status LocalKeyStore::load() {
     }
     ugarit_crypto_cleanse(plain.data(), plain.size());
     loaded_ = true;
-    return Status::Ok();
+    return protector_ && (!sealed || sealed_with != protector_kek_id_) ? persist() : Status::Ok();
 }
 
 Status LocalKeyStore::verify_wal_key_ring(

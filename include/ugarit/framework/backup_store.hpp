@@ -36,6 +36,10 @@ struct BackupManifest {
     std::string checkpoint_file;
     std::string checkpoint_sha256;
     std::uint64_t checkpoint_bytes = 0;
+    // The page file of a database with format 2
+    std::string pages_file;
+    std::string pages_sha256;
+    std::uint64_t pages_bytes = 0;
     std::uint64_t last_durable_lsn = 0;
     std::uint32_t active_key_id = 0;
     std::string kek_id;

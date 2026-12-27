@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-11.0.0-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-11.0.0",
+  "name": "Ugarit-Framwork-12.0.0-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-12.0.0",
   "creationInfo": {
     "created": "2026-12-12T10:00:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "11.0.0",
+      "versionInfo": "12.0.0",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",
@@ -109,7 +109,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c735afa5833940e257ba256d388db1271806efc84efa0b8b00ab8ae4f28883e2"
+          "checksumValue": "d8a294c000617c8384ee67d83e5528da24377384e5fd01baf8e3bbd48ebee85b"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -133,7 +133,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "073d28678865313af4217daea11dbdf18bb8b498393122ad24f5eeb9a7002844"
+          "checksumValue": "e56e16c1db95cae3c28bd166df3a461530983ad079ba88a70c7b09e8bd5f8c02"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -193,7 +193,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e74786f57c1bd878bd274c8859ad5d560882f66d1d92d81398ba75b49be18368"
+          "checksumValue": "8bc97d123b014ffda0799f395d08f9745e06f2592c5768ad938cd3e65c18a9fe"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -212,12 +212,24 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-878a12bd95c0dcf8",
+      "fileName": "include/ugarit/framework/lz.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "72e059538b3003e46e49996d754d8fc0f07f72f5e9dec69ffe6d6964848cb285"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-3b0ba7562e0033e5",
       "fileName": "include/ugarit/framework/manifest.hpp",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "40e27a24414d719e3652e601a38a5e332270d718ddb332d25e1b98abe420676e"
+          "checksumValue": "97a346c98bf6078772869a8491ea51291c58d53826d79e365c044f742baf5ee2"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -229,7 +241,19 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "bc9401543524e3c5038bcfef4ac79c005db78630af00cb3529697cbeda49398b"
+          "checksumValue": "ab4a2bcbfc5d2e426204db3ef83ae64a966200d4f719b188eac7cf99d1d6f5ea"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
+      "SPDXID": "SPDXRef-File-659064cb8e066d38",
+      "fileName": "include/ugarit/framework/page_store.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9fa129f6c4b5dac57c22857c69b92e6b21a2fcc352b6fd54b4f119aa78e30057"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -272,6 +296,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-9c171fabb2f4b965",
+      "fileName": "include/ugarit/framework/turn_mutex.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "d8334521d0f3e4a3b01a24ead194ecb39224447014febe691b589deaf2d1c9f9"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-5414afb2b0f46de8",
       "fileName": "include/ugarit/framework/ugarit_abi.h",
       "checksums": [
@@ -289,7 +325,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8cfdbf307bc5e757f4f17fdea2a3bdc9558bdbee1cf491e74dcc96c5772d2dc9"
+          "checksumValue": "2ec60621583aa8368853951ef7186384894f771ded8a4eadb46026a36c8d8ab8"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -397,7 +433,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c50142281b659ea1428fef1c0adc32259223f9eecb09d2fb821bc7dad0b04df7"
+          "checksumValue": "a011d5dd8bc054058af96fd0796e6a1507827bcbceb13894b5e7953e027ac31b"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -421,7 +457,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f359bfbe5eec9bae06ec77c6cbcdc379e16ae972503ed2b830eeb718cf2788c5"
+          "checksumValue": "b956b20c60deca9a3d13eb2bd79183adcff9873b3296625b2191d548600d4be0"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -469,7 +505,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "36df34b6f54ed31dd5b8c5b266f4401f783f073a5ecac05aaf37411a4c124839"
+          "checksumValue": "53f130c6fd8f1d8fb762c24b480129e21c15b8ea1c13c7371467bfb0c27d6d5e"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -500,12 +536,24 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-21b4f3665ab2c8f3",
+      "fileName": "src/cpp/lz.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "574cb5431c36da3f4f0871e0792ffc0d21e5aae7e7663c4c77b8c89ab14afaa3"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-d946849e4a424ab7",
       "fileName": "src/cpp/manifest.cpp",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "b30f71da74d9cbf6b22372e5e5b76dd90fc1a2f9526a80cd7c34b278a0742031"
+          "checksumValue": "4f57a78f8cca5dab34d97f06dba305bb1f4a82d3a0f4fafd6178d3d7dfb03995"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -517,7 +565,19 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f8eff673e3a69be860def1f3c9f1e6ff6a2a368cb3c66ad28c47c61f42e725f1"
+          "checksumValue": "6670a4c81563c7bb5d7d628336762a48ffd0be143227be2c5c2d2afc965a8653"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
+      "SPDXID": "SPDXRef-File-031bf032b715d0fd",
+      "fileName": "src/cpp/page_store.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3e6c473ee50c1537a0045b8d9fa843cc37e261d59cca0b231d9c2bd6778362aa"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -541,7 +601,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "3ec900328317ce4d85c10f44e6f911764e357fa11430965cec9a3e55450eae8a"
+          "checksumValue": "65774e9255c951b527c465d13dba93e335fa9e84c8c47c17d68bca765f95dcd3"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -637,12 +697,22 @@
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-878a12bd95c0dcf8"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-3b0ba7562e0033e5"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-1ab64056ec6162d1"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-659064cb8e066d38"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
@@ -658,6 +728,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-9b20bf7fa3e7ac9d"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-9c171fabb2f4b965"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
@@ -757,12 +832,22 @@
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-21b4f3665ab2c8f3"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-d946849e4a424ab7"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-ba48701ddadbe975"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-031bf032b715d0fd"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

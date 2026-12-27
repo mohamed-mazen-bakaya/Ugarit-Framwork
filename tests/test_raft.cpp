@@ -272,6 +272,16 @@ void calm() {
     w.run(60'000);
     CHECK(w.main() == main && w.mains_ == 1U); // Nobody is elected without a reason.
 
+    // A server that starts again knows what is final, also when nothing new is written.
+    for (const auto &[who, disk] : w.disks_) {
+        if (who == main) continue;
+        w.stop(who);
+        w.run(100);
+        w.start(who);
+        w.run(500);
+        CHECK(w.main() == main && w.raft_[who]->commit() == 100U);
+    }
+
     // The main server stops, and another one takes over in time.
     w.stop(main);
     std::size_t waited = 0;

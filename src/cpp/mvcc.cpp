@@ -277,7 +277,8 @@ void MvccStore::release_tx_locked(MvccTransaction &tx) {
 
 std::uint64_t MvccStore::oldest_base_locked() const {
     if (!base_) return 0U;
-    return active_bases_.empty() ? base_->ts : std::min(base_->ts, *active_bases_.begin());
+    const auto kept = old_bases_.empty() ? base_->ts : old_bases_.front()->ts;
+    return active_bases_.empty() ? kept : std::min(kept, *active_bases_.begin());
 }
 
 void MvccStore::add_version_locked(const std::string &key, std::uint64_t commit_ts, PageValue value) {
@@ -322,9 +323,16 @@ void MvccStore::trim_locked(std::size_t max_keys) {
 
 void MvccStore::prune_locked(std::size_t max_entries, MvccPruneStats *out_stats) {
     MvccPruneStats stats{};
-    const std::uint64_t safe_wm = active_snapshots_.empty()
+    std::uint64_t safe_wm = active_snapshots_.empty()
         ? committed_ts_
         : *active_snapshots_.begin();
+    if (held_ != 0U) safe_wm = std::min(safe_wm, held_);
+    pruned_to_ = std::max(pruned_to_, safe_wm);
+    while (!away_order_.empty() && away_order_.front().first <= safe_wm) {
+        const auto it = away_.find(away_order_.front().second);
+        if (it != away_.end() && it->second == away_order_.front().first) away_.erase(it);
+        away_order_.pop_front();
+    }
 
     std::unordered_set<std::string> seen_keys;
     while (!obsolete_index_.empty() && stats.keys_inspected < max_entries) {
@@ -391,6 +399,10 @@ Status MvccStore::acquire(MvccTransaction &tx, std::string_view key, LockMode mo
                 (it != index_.end() &&
                  (it->second.latest_commit_ts > tx.snapshot_ts_ ||
                   (mode != LockMode::GUARD && it->second.latest_guarded_write_ts > tx.snapshot_ts_)));
+        if (!stale && !away_.empty()) {
+            const auto away = away_.find(key);
+            stale = away != away_.end() && away->second > tx.snapshot_ts_;
+        }
     }
     if (!stale) return Status::Ok();
     locks_->unlock(tx.tx_id_, before);
@@ -480,28 +492,59 @@ Status MvccStore::begin(MvccTransaction *out_tx) {
         out_tx->store_->abort(*out_tx);
     }
     std::lock_guard<TurnMutex> lk(mu_);
-    out_tx->store_ = this;
-    out_tx->store_alive_ = alive_;
-    out_tx->locks_ = locks_;
-    out_tx->tx_id_ = next_tx_id_++;
-    out_tx->snapshot_ts_ = committed_ts_;
-    out_tx->active_ = true;
-    out_tx->write_set_.clear();
-    out_tx->appended_.clear();
-    out_tx->guarded_keys_.clear();
-    out_tx->undo_.clear();
-    out_tx->savepoints_.clear();
-    out_tx->conflict_.reset();
-    out_tx->term_ = common_ != nullptr ? common_->writable_term() : 0U;
-    out_tx->copy_ = copies_;
-    active_snapshots_.insert(out_tx->snapshot_ts_);
-    out_tx->base_ = base_;
-    if (base_) active_bases_.insert(base_->ts);
+    open_tx_locked(*out_tx, committed_ts_, base_);
     return Status::Ok();
+}
+
+Status MvccStore::begin_at(MvccTransaction *out_tx, std::uint64_t snapshot) {
+    if (out_tx == nullptr || out_tx->active_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::begin_at arguments");
+    const std::lock_guard<TurnMutex> lk(mu_);
+    if (snapshot > committed_ts_) return Status::Error(UGARIT_ERR_WRITE_BUSY, StatusDetail::NONE, "The snapshot is newer than what was applied here");
+    auto base = base_;
+    for (auto it = old_bases_.rbegin(); base && base->ts > snapshot && it != old_bases_.rend(); ++it) base = *it;
+    if (snapshot < pruned_to_ || (base && base->ts > snapshot)) {
+        return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "The versions of this snapshot are gone. Retry the transaction");
+    }
+    open_tx_locked(*out_tx, snapshot, std::move(base));
+    return Status::Ok();
+}
+
+void MvccStore::hold(std::uint64_t snapshot) {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    held_ = snapshot;
+    while (!old_bases_.empty()) {
+        const auto next = old_bases_.size() > 1U ? old_bases_[1]->ts : base_->ts;
+        if (held_ != 0U && held_ < next) break;
+        old_bases_.pop_front();
+    }
+    trim_locked(4U * kTrimBatch); // The caller comes back for the rest.
+}
+
+void MvccStore::open_tx_locked(MvccTransaction &tx, std::uint64_t snapshot, std::shared_ptr<const Base> base) {
+    tx.store_ = this;
+    tx.store_alive_ = alive_;
+    tx.locks_ = locks_;
+    tx.tx_id_ = next_tx_id_++;
+    tx.snapshot_ts_ = snapshot;
+    tx.active_ = true;
+    tx.write_set_.clear();
+    tx.appended_.clear();
+    tx.guarded_keys_.clear();
+    tx.undo_.clear();
+    tx.savepoints_.clear();
+    tx.conflict_.reset();
+    tx.term_ = common_ != nullptr ? common_->writable_term() : 0U;
+    tx.copy_ = copies_;
+    active_snapshots_.insert(snapshot);
+    tx.base_ = std::move(base);
+    if (tx.base_) active_bases_.insert(tx.base_->ts);
 }
 
 // The committed value, or none
 Status MvccStore::find(const MvccTransaction &tx, std::string_view key, PageValue *out_value) const {
+    if (placement_ != nullptr && placement_->divides() && !placement_->piece(key, tx.snapshot_ts_).here) {
+        return placement_->get(tx.snapshot_ts_, key, out_value);
+    }
     {
         const std::lock_guard<TurnMutex> lk(mu_);
         if (tx.copy_ != copies_) return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "This server got a new copy of the data, so the transaction has ended");
@@ -552,6 +595,14 @@ Status MvccStore::scan(const MvccTransaction &tx,
     return scan_range(tx, start_key, false, {{}, end_key}, static_cast<std::size_t>(-1), out_rows);
 }
 
+Status MvccStore::scan_page(const MvccTransaction &tx, std::string_view start, bool after, std::string_view end, std::size_t limit,
+                            std::vector<MvccRow> *out_rows) const {
+    if (out_rows == nullptr || !tx.active_ || tx.store_ != this) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::scan_page arguments");
+    }
+    return scan_range(tx, start, after, {{}, end}, limit, out_rows);
+}
+
 Status MvccStore::scan_prefix(const MvccTransaction &tx,
                               std::string_view prefix,
                               std::vector<MvccRow> *out_rows) const {
@@ -572,6 +623,16 @@ Status MvccStore::split(const MvccTransaction &tx, std::string_view start, std::
     if (out_key == nullptr || rows == 0U || !tx.active_ || tx.store_ != this) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::split arguments");
     }
+    std::string part_end;
+    if (placement_ != nullptr && placement_->divides()) {
+        // A piece of another server stays whole.
+        const auto piece = placement_->piece(start, tx.snapshot_ts_);
+        if (!piece.end.empty() && (end.empty() || piece.end < end)) part_end = piece.end;
+        if (!piece.here) {
+            *out_key = std::move(part_end);
+            return Status::Ok();
+        }
+    }
     constexpr std::size_t kNodes = 4U; // Of the pages, whose rows are not known
     std::string first;
     if (tx.base_ && tx.base_->root->tree.page != 0U) {
@@ -588,6 +649,7 @@ Status MvccStore::split(const MvccTransaction &tx, std::string_view start, std::
         const std::lock_guard<TurnMutex> lk(mu_);
         consider(index_);
     }
+    if (!part_end.empty() && (first <= start || first > part_end)) first = std::move(part_end);
     if (first <= start || (!end.empty() && first >= end)) first.clear();
     *out_key = std::move(first);
     return Status::Ok();
@@ -595,8 +657,8 @@ Status MvccStore::split(const MvccTransaction &tx, std::string_view start, std::
 
 // Merges three sorted sources: the pages, newer versions in memory, and the writes of the
 // transaction. The first two are read in parts, and pages without holding the mutex.
-Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, bool after, const Range &range,
-                             std::size_t limit, std::vector<MvccRow> *out_rows) const {
+Status MvccStore::scan_piece(const MvccTransaction &tx, std::string_view start, bool after, const Range &range, bool here,
+                             std::size_t limit, std::vector<MvccRow> &rows) const {
     constexpr std::size_t kPartBytes = std::size_t{1} << 20U;
     struct Entry {
         std::string key;
@@ -611,15 +673,17 @@ Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, 
     };
     const auto inside = [&](std::string_view key) { return key.starts_with(range.prefix) && (range.end.empty() || key < range.end); };
 
-    std::vector<MvccRow> rows; // The start may refer to a key in the previous output.
     Source disk, memory;
     std::optional<PageStore::Cursor> cursor;
-    if (tx.base_ && tx.base_->root->tree.page != 0U) {
+    if (here && tx.base_ && tx.base_->root->tree.page != 0U) {
         cursor.emplace(*tx.base_->pages, tx.base_->root);
         const Status st = cursor->seek(start, after);
         if (!st.ok()) return st;
     }
-    disk.end = !cursor;
+    disk.end = here && !cursor;
+    memory.end = !here;
+    std::string away_key(start); // The rows of another server take the place of those on disk.
+    bool away_after = after;
     std::string memory_key(start);
     bool memory_after = after;
     const auto &writes = tx.write_set_;
@@ -631,7 +695,19 @@ Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, 
             disk.part.clear();
             disk.at = 0;
             std::size_t bytes = 0;
-            while (disk.part.size() < wanted && bytes < kPartBytes) {
+            if (!here) {
+                std::vector<Placement::Row> part;
+                const Status st = placement_->scan(tx.snapshot_ts_, away_key, away_after, range.end, limit - rows.size(), &part, &disk.end);
+                if (!st.ok()) return st;
+                if (part.empty()) disk.end = true;
+                for (auto &row : part) {
+                    if (inside(row.key)) disk.part.push_back({std::move(row.key), std::move(row.value)});
+                    else disk.end = true;
+                }
+                if (!disk.part.empty()) away_key = disk.part.back().key;
+                away_after = true;
+            }
+            while (here && disk.part.size() < wanted && bytes < kPartBytes) {
                 if (!cursor->valid() || !inside(cursor->key())) {
                     disk.end = true;
                     break;
@@ -683,8 +759,54 @@ Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, 
         if (in_memory != nullptr) ++memory.at;
         if (on_disk != nullptr) ++disk.at;
     }
+    return Status::Ok();
+}
+
+Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, bool after, const Range &range,
+                             std::size_t limit, std::vector<MvccRow> *out_rows) const {
+    std::vector<MvccRow> rows; // The start may refer to a key in the previous output.
+    if (placement_ == nullptr || !placement_->divides()) {
+        const Status st = scan_piece(tx, start, after, range, true, limit, rows);
+        if (st.ok()) *out_rows = std::move(rows);
+        return st;
+    }
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        if (tx.copy_ != copies_) return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "This server got a new copy of the data, so the transaction has ended");
+    }
+    std::string from(start);
+    while (rows.size() < limit) {
+        const auto piece = placement_->piece(from, tx.snapshot_ts_);
+        const bool last = piece.end.empty() || (!range.end.empty() && piece.end >= range.end) ||
+                          (piece.end > range.prefix && !std::string_view(piece.end).starts_with(range.prefix));
+        const Status st = scan_piece(tx, from, after, {range.prefix, last ? range.end : std::string_view(piece.end)}, piece.here, limit, rows);
+        if (!st.ok()) return st;
+        if (last) break;
+        from = piece.end;
+        after = false;
+    }
     *out_rows = std::move(rows);
     return Status::Ok();
+}
+
+Status MvccStore::has_any(std::string_view start, std::string_view end, bool *out_found) const {
+    std::shared_ptr<const Base> base;
+    std::deque<std::shared_ptr<const Base>> old;
+    *out_found = false;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        for (auto it = index_.lower_bound(start); it != index_.end() && (end.empty() || it->first < end); ++it) {
+            if (it->second.versions.empty()) continue;
+            *out_found = true;
+            return Status::Ok();
+        }
+        base = base_;
+    }
+    if (!base || base->root->tree.page == 0U) return Status::Ok();
+    PageStore::Cursor cursor(*base->pages, base->root);
+    const Status st = cursor.seek(start);
+    *out_found = st.ok() && cursor.valid() && (end.empty() || cursor.key() < end);
+    return st;
 }
 
 Status MvccStore::guard_key(MvccTransaction &tx, std::string_view key) {
@@ -715,6 +837,10 @@ Status MvccStore::write(MvccTransaction &tx, std::string_view key, MvccTransacti
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore write arguments");
     }
     if (const Status st = refuse_write(tx); !st.ok()) return st;
+    if (placement_ != nullptr && placement_->divides() && !placement_->piece(key, tx.snapshot_ts_).here) {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        if (common_ == nullptr) return Status::Error(UGARIT_ERR_READ_ONLY, StatusDetail::NONE, "Other servers of the cluster keep these rows");
+    }
     std::string owned_key(key);
     const auto own = tx.write_set_.find(owned_key);
     if (own == tx.write_set_.end()) {
@@ -1200,6 +1326,33 @@ Status MvccStore::write_pages(PageCheckpoint *out_checkpoint, PageRewrite rewrit
     std::string last;
     bool started = false;
     bool done = false;
+    // What other servers keep now leaves the pages. The keys to delete come between the changes.
+    const auto absent = placement_ != nullptr && placement_->divides() ? placement_->absent(next.snapshot_ts) : std::vector<Placement::Range>{};
+    const auto is_absent = [&](std::string_view key) {
+        const auto it = std::upper_bound(absent.begin(), absent.end(), key, [](std::string_view k, const auto &range) { return k < range.begin; });
+        return it != absent.begin() && key < std::prev(it)->end;
+    };
+    std::size_t range = 0;
+    std::optional<PageStore::Cursor> gone;
+    if (!absent.empty() && base->root->tree.page != 0U) gone.emplace(*base->pages, base->root);
+    bool sought = false;
+    const auto find_gone = [&]() -> Status {
+        while (gone) {
+            if (range == absent.size()) {
+                gone.reset();
+                break;
+            }
+            if (!sought) {
+                const Status st = gone->seek(absent[range].begin);
+                if (!st.ok()) return st;
+                sought = true;
+            }
+            if (gone->valid() && gone->key() < absent[range].end) break;
+            ++range;
+            sought = false;
+        }
+        return Status::Ok();
+    };
     const Status st = base->pages->write([&](PageStore::Change *change, bool *end) {
         while (at == part.size() && !done) {
             part.clear();
@@ -1210,11 +1363,18 @@ Status MvccStore::write_pages(PageCheckpoint *out_checkpoint, PageRewrite rewrit
             for (std::size_t n = 0; n < 1024U && it != index_.end(); ++n, ++it) {
                 seen = &it->first;
                 const Version *visible = find_visible_version(it->second, next.snapshot_ts);
-                if (visible != nullptr && visible->commit_ts > base->ts) part.push_back({it->first, visible->value});
+                if (visible != nullptr && visible->commit_ts > base->ts && (absent.empty() || !is_absent(it->first))) part.push_back({it->first, visible->value});
             }
             done = it == index_.end();
             if (seen != nullptr) last = *seen;
             started = true;
+        }
+        const Status found = find_gone();
+        if (!found.ok()) return found;
+        if (gone && (at == part.size() || gone->key() < part[at].key)) {
+            *end = false;
+            *change = {std::string(gone->key()), nullptr};
+            return gone->next();
         }
         *end = at == part.size();
         if (!*end) *change = std::move(part[at++]);
@@ -1237,6 +1397,7 @@ void MvccStore::publish_pages(const PageCheckpoint &checkpoint) {
     auto next = std::make_shared<const Base>(Base{old->pages, old->pages->root(), checkpoint.snapshot_ts});
     {
         const FirstTurn lk(mu_);
+        if (held_ != 0U && held_ < next->ts) old_bases_.push_back(base_);
         base_ = std::move(next);
         trim_locked(1U);
     }
@@ -1418,7 +1579,16 @@ void MvccStore::apply_slot_locked(Slot &slot) {
     // A schema writer whose snapshot missed a guarded commit could otherwise
     // backfill an incomplete index or miss a row when dropping the table.
     for (const auto &key : slot.guards) index_[key].latest_guarded_write_ts = entry.index;
-    for (const auto &write : entry.writes) add_version_locked(write.key, entry.index, write.value);
+    const bool only_copies = placement_ != nullptr && placement_->applying(entry);
+    const bool divides = placement_ != nullptr && placement_->divides();
+    for (const auto &write : entry.writes) {
+        if (!divides || placement_->keeps(write.key)) {
+            add_version_locked(write.key, entry.index, write.value);
+        } else if (slot.waiter && !only_copies) {
+            away_[write.key] = entry.index;
+            away_order_.emplace_back(entry.index, write.key);
+        }
+    }
     committed_ts_ = entry.index;
     if (entry.term != 0U) applied_term_ = entry.term;
     applied_wal_lsn_ = std::max(applied_wal_lsn_, slot.place.last);
@@ -1681,6 +1851,10 @@ void MvccStore::install_copy(const PageCheckpoint &copy) {
     version_bytes_ = 0U;
     active_snapshots_.clear();
     active_bases_.clear();
+    old_bases_.clear();
+    away_.clear();
+    away_order_.clear();
+    pruned_to_ = copy.snapshot_ts;
     base_ = std::make_shared<const Base>(Base{store, store->root(), copy.snapshot_ts});
     trimmed_to_ = copy.snapshot_ts;
     trim_to_ = 0U;

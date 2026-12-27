@@ -7,9 +7,11 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
-#include <memory>
 #include <map>
+#include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -62,7 +64,8 @@ struct Server {
     std::unique_ptr<WalEngine> wal;
     std::unique_ptr<MvccStore> store;
 
-    explicit Server(FaultFileSystem &files, bool fresh = false, std::uint64_t segment = 64U << 20U, std::size_t memory = 1U << 20U) : fs(files) {
+    explicit Server(FaultFileSystem &files, bool fresh = false, std::uint64_t segment = 64U << 20U, std::size_t memory = 1U << 20U,
+                    const std::function<Placement *(const MvccStore &)> &placement = {}) : fs(files) {
         const auto new_keys = [&] { return std::make_unique<LocalKeyStore>(&fs, kDir, KeyStoreProtection::FILE_0600); };
         keys = new_keys();
         WalConfig config;
@@ -99,6 +102,7 @@ struct Server {
         std::unique_ptr<PageStore> pages;
         OK(PageStore::open(fs, kDir + "/" + CheckpointStore::format_pages_filename(found.manifest.generation_id), kUuid, options, known ? &checkpoint.root : nullptr, &pages));
         OK(store->attach_pages(std::move(pages), known ? &checkpoint : nullptr));
+        if (placement) store->set_placement(placement(*store));
         OK(store->replay_wal_records(found.records, true));
         store->attach_wal(wal.get());
         store->join_log(&log, memory);
@@ -458,11 +462,335 @@ void test_commits() {
     UGARIT_CHECK(server->rows().size() == 24U); // a, 20 of the list, z, d and e
 }
 
+// Rows of the parts part/0/ to part/5/ are only on some servers. A key place/<part> names them:
+// first those that can be read, and after a bar the ones that get the rows at the moment.
+constexpr std::size_t kParts = 6U;
+
+struct Places final : Placement {
+    struct Place {
+        std::string complete, coming;
+        [[nodiscard]] bool stored(char server) const { return complete.find(server) != std::string::npos || coming.find(server) != std::string::npos; }
+    };
+    using Map = std::array<std::optional<Place>, kParts>; // None: everywhere
+    using Read = std::function<std::unique_ptr<MvccTransaction>(char server, std::uint64_t snapshot, const MvccStore **store)>;
+
+    char self;
+    Read read;
+    std::map<std::uint64_t, Map> maps;
+    std::optional<char> only; // The entry copies rows to this server.
+
+    Places(char name, Read reader) : self(name), read(std::move(reader)) { maps[0] = {}; }
+
+    [[nodiscard]] static Place parse(const Bytes &bytes) {
+        const std::string all(bytes.begin(), bytes.end());
+        const auto bar = all.find('|');
+        return {all.substr(0, bar), all.substr(bar + 1U)};
+    }
+    void load(const MvccStore &store) {
+        MvccTransaction tx;
+        OK(const_cast<MvccStore &>(store).begin(&tx));
+        Rows rows;
+        maps = {{0U, {}}};
+        OK(store.scan_prefix(tx, "place/", &rows));
+        Map map;
+        for (const auto &row : rows) map[static_cast<std::size_t>(row.key[6] - '0')] = parse(row.value);
+        maps[tx.snapshot_ts()] = map;
+    }
+    [[nodiscard]] const Map &at(std::uint64_t snapshot) const { return std::prev(maps.upper_bound(snapshot))->second; }
+    [[nodiscard]] static std::optional<std::size_t> part_of(std::string_view key) {
+        return key.starts_with("part/") && key.size() > 6U ? std::optional(static_cast<std::size_t>(key[5] - '0')) : std::nullopt;
+    }
+
+    [[nodiscard]] bool divides() const noexcept override { return true; }
+    [[nodiscard]] bool applying(const LogEntry &entry) override {
+        auto map = maps.rbegin()->second;
+        bool changed = false;
+        only.reset();
+        for (const auto &w : entry.writes) {
+            if (w.key == "only") only = static_cast<char>(w.value->front());
+            if (!w.key.starts_with("place/")) continue;
+            map[static_cast<std::size_t>(w.key[6] - '0')] = parse(*w.value);
+            changed = true;
+        }
+        if (changed) maps[entry.index] = map;
+        return only.has_value();
+    }
+    [[nodiscard]] bool keeps(std::string_view key) const override {
+        const auto part = part_of(key);
+        if (!part) return true;
+        if (only) return *only == self;
+        const auto &place = maps.rbegin()->second[*part];
+        return !place || place->stored(self);
+    }
+    [[nodiscard]] Piece piece(std::string_view key, std::uint64_t snapshot) const override {
+        const auto &map = at(snapshot);
+        for (std::size_t p = 0; p < kParts; ++p) {
+            const auto begin = "part/" + std::to_string(p) + "/", end = "part/" + std::to_string(p) + "0";
+            if (!map[p] || map[p]->complete.find(self) != std::string::npos || key >= end) continue;
+            if (key < begin) return {true, begin};
+            return {false, end};
+        }
+        return {};
+    }
+    [[nodiscard]] char holder(std::string_view key, std::uint64_t snapshot) const {
+        const auto &from = at(snapshot)[*part_of(key)]->complete;
+        return from[snapshot % from.size()];
+    }
+    [[nodiscard]] Status get(std::uint64_t snapshot, std::string_view key, PageValue *out_value) const override {
+        const MvccStore *store = nullptr;
+        const auto tx = read(holder(key, snapshot), snapshot, &store);
+        bool found = false;
+        Bytes bytes;
+        const auto st = store->get(*tx, key, &found, &bytes);
+        *out_value = found ? std::make_shared<const Bytes>(bytes) : nullptr;
+        return st;
+    }
+    [[nodiscard]] Status scan(std::uint64_t snapshot, std::string_view start, bool after, std::string_view end, std::size_t limit,
+                              std::vector<Row> *out_rows, bool *out_done) const override {
+        const MvccStore *store = nullptr;
+        const auto tx = read(holder(start, snapshot), snapshot, &store);
+        Rows rows;
+        limit = std::min<std::size_t>(limit, 1U + snapshot % 7U);
+        const auto st = store->scan_page(*tx, start, after, end, limit, &rows);
+        for (auto &row : rows) out_rows->push_back({row.key, std::make_shared<const Bytes>(row.value)});
+        *out_done = rows.size() < limit;
+        return st;
+    }
+    [[nodiscard]] std::vector<Range> absent(std::uint64_t snapshot) const override {
+        std::vector<Range> out;
+        const auto &map = at(snapshot);
+        for (std::size_t p = 0; p < kParts; ++p) {
+            if (map[p] && !map[p]->stored(self)) out.push_back({"part/" + std::to_string(p) + "/", "part/" + std::to_string(p) + "0"});
+        }
+        return out;
+    }
+};
+
+// Parts move between three servers while rows change and servers stop. Every snapshot of every
+// server has the same rows, wherever they are, and a server has only the parts it should.
+void test_places(std::uint64_t seed, int steps) {
+    Random rng(seed);
+    constexpr std::size_t kServers = 3U;
+    std::array<FaultFileSystem, kServers> disks;
+    std::array<std::unique_ptr<Server>, kServers> servers;
+    std::array<std::unique_ptr<Places>, kServers> places;
+    std::vector<std::map<std::string, Bytes>> known{{}}; // The rows after each entry
+    std::vector<LogEntryPtr> log{nullptr};
+    const auto apply = [&](std::size_t i, std::uint64_t to) {
+        auto &store = *servers[i]->store;
+        const auto last = store.last_index();
+        if (to > last) OK(store.append_entries({log.begin() + static_cast<std::ptrdiff_t>(last) + 1, log.begin() + static_cast<std::ptrdiff_t>(to) + 1}));
+        store.apply(to);
+    };
+    const Places::Read read = [&](char server, std::uint64_t snapshot, const MvccStore **store) {
+        const auto i = static_cast<std::size_t>(server - '0');
+        apply(i, snapshot);
+        *store = servers[i]->store.get();
+        auto tx = std::make_unique<MvccTransaction>();
+        OK(servers[i]->store->begin_at(tx.get(), snapshot));
+        return tx;
+    };
+    struct Reader {
+        std::size_t server;
+        MvccTransaction tx;
+    };
+    std::vector<std::unique_ptr<Reader>> readers;
+    const auto hold = [&] {
+        auto oldest = static_cast<std::uint64_t>(log.size()) - 1U;
+        for (const auto &r : readers) oldest = std::min(oldest, r->tx.snapshot_ts());
+        for (const auto &server : servers) oldest = std::min(oldest, server->store->committed_ts());
+        for (const auto &server : servers) server->store->hold(std::max<std::uint64_t>(oldest, 1U));
+    };
+    const auto start = [&](std::size_t i, bool fresh) {
+        servers[i] = std::make_unique<Server>(disks[i], fresh, 64U << 20U, 1U << 20U, [&](const MvccStore &store) {
+            places[i] = std::make_unique<Places>(static_cast<char>('0' + i), read);
+            places[i]->load(store);
+            return places[i].get();
+        });
+        servers[i]->store->set_auto_prune_threshold(8U);
+        servers[i]->store->hold(1U); // Until it is known what others read
+    };
+    for (std::size_t i = 0; i < kServers; ++i) start(i, true);
+    const auto commit = [&](std::map<std::string, PageValue> changes) {
+        auto entry = std::make_shared<LogEntry>();
+        entry->index = log.size();
+        entry->term = 1U;
+        auto rows = known.back();
+        for (auto &[key, now] : changes) {
+            if (now) rows[key] = *now;
+            else rows.erase(key);
+            entry->writes.push_back({key, std::move(now)});
+        }
+        known.push_back(std::move(rows));
+        log.push_back(std::move(entry));
+    };
+    const auto check = [&](const Reader &r) {
+        const auto &rows = known[r.tx.snapshot_ts()];
+        const auto &store = *servers[r.server]->store;
+        Rows all, part;
+        OK(store.scan_prefix(r.tx, "", &all));
+        UGARIT_CHECK(all.size() == rows.size());
+        auto it = rows.begin();
+        for (const auto &row : all) {
+            UGARIT_CHECK(row.key == it->first && row.value == it->second);
+            ++it;
+        }
+        // In pages, and some of them
+        const auto prefix = "part/" + std::to_string(rng() % kParts) + (rng() % 2U == 0U ? "/" : "");
+        std::string after;
+        std::vector<MvccRow> paged;
+        do {
+            OK(store.scan_prefix_page(r.tx, prefix, after, 3U, &part));
+            for (const auto &row : part) paged.push_back(row);
+            if (!part.empty()) after = part.back().key;
+        } while (part.size() == 3U);
+        std::size_t count = 0;
+        for (const auto &[key, bytes] : rows) count += key.starts_with(prefix) ? 1U : 0U;
+        UGARIT_CHECK(paged.size() == count);
+        const auto key = "part/" + std::to_string(rng() % kParts) + "/" + std::to_string(rng() % 30U);
+        bool found = false;
+        Bytes bytes;
+        OK(store.get(r.tx, key, &found, &bytes));
+        UGARIT_CHECK(found == rows.contains(key) && (!found || bytes == rows.at(key)));
+        std::string from, to;
+        for (std::size_t n = 0; n < 100U; ++n) { // Cuts the whole range into parts.
+            OK(store.split(r.tx, from, {}, 5U, &to));
+            if (to.empty()) break;
+            UGARIT_CHECK(to > from);
+            from = to;
+        }
+    };
+    struct Move {
+        std::size_t part;
+        char to;
+        std::string after;
+    };
+    std::optional<Move> move;
+    std::size_t moves = 0, restarts = 0;
+    std::array<Places::Place, kParts> now;
+    const auto place_value = [&](std::size_t p) { return value(now[p].complete + "|" + now[p].coming); };
+    {
+        std::map<std::string, PageValue> first{{"only", nullptr}, {"x", value("everywhere")}};
+        for (std::size_t p = 0; p < kParts; ++p) {
+            now[p].complete = std::string(1U, static_cast<char>('0' + p % kServers));
+            if (p < 2U) now[p].complete += static_cast<char>('0' + (p + 1U) % kServers);
+            first["place/" + std::to_string(p)] = place_value(p);
+        }
+        first.erase("only");
+        commit(std::move(first));
+    }
+    for (int step = 0; step < steps; ++step) {
+        const auto what = rng() % 100U;
+        const auto one = rng() % kServers;
+        const auto last = static_cast<std::uint64_t>(log.size()) - 1U;
+        if (what < 40U) {
+            std::map<std::string, PageValue> changes;
+            for (auto n = 1U + rng() % 5U; n > 0U; --n) {
+                const auto key = (rng() % 5U == 0U ? "z/" : "part/" + std::to_string(rng() % kParts) + "/") + std::to_string(rng() % 30U);
+                changes[key] = rng() % 3U == 0U ? nullptr : value(std::string(rng() % 100U, 'x') + std::to_string(rng()));
+            }
+            commit(std::move(changes));
+        } else if (what < 60U) {
+            const auto applied = servers[one]->store->committed_ts();
+            apply(one, applied + rng() % (last - applied + 1U));
+        } else if (what < 70U) {
+            if (servers[one]->store->committed_ts() == 0U) continue;
+            auto reader = std::make_unique<Reader>();
+            reader->server = one;
+            OK(servers[one]->store->begin(&reader->tx));
+            check(*reader);
+            readers.push_back(std::move(reader));
+        } else if (what < 78U) {
+            if (!readers.empty()) {
+                const auto it = readers.begin() + static_cast<std::ptrdiff_t>(rng() % readers.size());
+                check(**it);
+                readers.erase(it);
+            }
+            hold();
+        } else if (what < 86U) {
+            servers[one]->checkpoint();
+        } else if (what < 89U) {
+            std::erase_if(readers, [&](const auto &r) { return r->server == one; });
+            const auto applied = servers[one]->store->committed_ts();
+            servers[one].reset();
+            if (rng() % 2U == 0U) disks[one].simulate_random_crash(rng());
+            start(one, false);
+            // Entries that the others have applied are final.
+            UGARIT_CHECK(servers[one]->store->last_index() >= applied);
+            apply(one, applied);
+            // Its versions from before are gone, so older snapshots of others end.
+            readers.clear();
+            for (std::size_t i = 0; i < kServers; ++i) apply(i, last);
+            hold();
+            ++restarts;
+        } else if (!move) {
+            Move next{rng() % kParts, static_cast<char>('0' + one), {}};
+            auto &place = now[next.part];
+            if (place.complete.find(next.to) != std::string::npos) continue;
+            const auto name = "part/" + std::to_string(next.part);
+            bool old = false;
+            apply(one, last);
+            OK(servers[one]->store->has_any(name + "/", name + "0", &old));
+            if (old) { // From before. A checkpoint removes it when nobody reads it.
+                servers[one]->checkpoint();
+                continue;
+            }
+            place.coming = std::string(1U, next.to);
+            commit({{"place/" + std::to_string(next.part), place_value(next.part)}});
+            move = next;
+        } else {
+            // Some rows as they are at this moment
+            const auto name = "part/" + std::to_string(move->part) + "/";
+            std::map<std::string, PageValue> some{{"only", value(std::string(1U, move->to))}};
+            const auto &rows = known.back();
+            for (auto it = rows.upper_bound(move->after.empty() ? name : move->after); it != rows.end() && it->first.starts_with(name) && some.size() < 6U; ++it) {
+                some[it->first] = std::make_shared<const Bytes>(it->second);
+                move->after = it->first;
+            }
+            if (some.size() > 1U) {
+                commit(std::move(some));
+                continue;
+            }
+            auto &place = now[move->part];
+            if (place.complete.size() > 1U || rng() % 2U == 0U) place.complete.erase(rng() % place.complete.size(), 1U);
+            place.complete += move->to;
+            place.coming.clear();
+            commit({{"place/" + std::to_string(move->part), place_value(move->part)}});
+            move.reset();
+            ++moves;
+        }
+    }
+    readers.clear();
+    const auto last = static_cast<std::uint64_t>(log.size()) - 1U;
+    for (std::size_t i = 0; i < kServers; ++i) apply(i, last);
+    hold();
+    for (std::size_t i = 0; i < kServers; ++i) {
+        commit({{"y", value("1")}});
+        for (std::size_t k = 0; k < kServers; ++k) apply(k, log.size() - 1U);
+        hold();
+        servers[i]->checkpoint();
+        for (std::size_t p = 0; p < kParts; ++p) {
+            bool any = false;
+            const auto name = "part/" + std::to_string(p);
+            OK(servers[i]->store->has_any(name + "/", name + "0", &any));
+            UGARIT_CHECK(!any || now[p].stored(static_cast<char>('0' + i)));
+        }
+        Reader reader{i, {}};
+        OK(servers[i]->store->begin(&reader.tx));
+        check(reader);
+    }
+    UGARIT_CHECK(moves > 0U);
+    std::cout << "seed " << seed << ": " << last << " entries, " << moves << " moves, " << restarts << " restarts\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     if (argc > 1 && std::string(argv[1]) == "commits") {
         test_commits();
+    } else if (argc > 1 && std::string(argv[1]) == "places") {
+        const std::uint64_t first = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1U, count = argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 20U;
+        for (std::uint64_t seed = first; seed < first + count; ++seed) test_places(seed, 1500);
     } else {
         const std::uint64_t first = argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 1U, count = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 20U;
         for (std::uint64_t seed = first; seed < first + count; ++seed) test_servers(seed, 600);

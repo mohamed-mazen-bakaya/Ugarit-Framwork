@@ -180,13 +180,15 @@ void Raft::beat_answered(const std::string &other, const RaftBeat &asked, const 
     it->second.heard = std::max(it->second.heard, sent);
     it->second.answered = now;
     it->second.ever_answered = true;
+    // After a start it has the entries, but does not know which are final. The next message without entries says so.
+    if (answer.common < std::min(asked.commit, it->second.stored)) it->second.told_commit = 0U;
     renew_lease(now);
 }
 
 RaftBeatAnswer Raft::on_beat(const std::string &from, const RaftBeat &asked, Time now) {
-    if (!accepts(from, asked.term, now)) return {state_.term, false};
+    if (!accepts(from, asked.term, now)) return {state_.term, false, 0U};
     commit_ = std::max(commit_, std::min(asked.commit, common_));
-    return {state_.term, true};
+    return {state_.term, true, common_};
 }
 
 bool Raft::accepts(const std::string &from, std::uint64_t term, Time now) {

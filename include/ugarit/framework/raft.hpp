@@ -64,6 +64,7 @@ struct RaftBeat {
 struct RaftBeatAnswer {
     std::uint64_t term = 0;
     bool accepted = false;
+    std::uint64_t common = 0; // Up to here the server knows that its log is the one of the main server.
 };
 
 // Comes before entries: they follow the entry with this index and term.

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 14.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 15.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -424,6 +424,7 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         add_test(NAME c10_common_log_test_${first} COMMAND c10_common_log_test ${first} 20)
     endforeach()
     add_test(NAME c10_common_log_test_commits COMMAND c10_common_log_test commits)
+    add_test(NAME c10_common_log_test_places COMMAND c10_common_log_test places 1 8)
 
     add_executable(c7_tls_scram_wire_test tests/test_tls_scram_wire.cpp)
     set_target_properties(c7_tls_scram_wire_test PROPERTIES

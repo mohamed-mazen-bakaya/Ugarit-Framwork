@@ -40,6 +40,11 @@ nothing is written twice. `LogReader` reads older entries from its files for a s
 takes a full copy when the files do not go back so far. Writes on a server that is not the main one fail with
 `UGARIT_ERR_READ_ONLY`. A store that does not join a common log works as before.
 
+Since v15, a server can keep only some of the keys. A `Placement` says which ones, for each snapshot, and reads the
+others from the servers that have them. `begin_at()` reads the state of an entry of the log, so all servers answer for the same moment,
+and `hold()` keeps the versions that others still need. All changes stay in the one common log, so a transaction
+that changes keys of several servers is there on all of them or on none.
+
 ## Bounded catalog maintenance
 
 Framework v7 includes ordered snapshot pages via

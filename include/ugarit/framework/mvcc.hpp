@@ -78,6 +78,41 @@ public:
     virtual void appended(std::uint64_t term, std::uint64_t index) = 0;
 };
 
+// Which rows this server of a cluster keeps, and how to read those that only others have.
+// Everybody has the whole log, so a transaction is one entry of it wherever its rows are.
+class Placement {
+public:
+    virtual ~Placement() = default;
+    // Whether there are such rows at all. Asked before everything else
+    [[nodiscard]] virtual bool divides() const noexcept = 0;
+    // An entry is about to be applied, also one that the log has after a start. Its keys are asked
+    // for next. The store holds its mutex, so neither function can call it. Returns whether the entry
+    // only brings rows as they are to another server, so that they were not changed.
+    [[nodiscard]] virtual bool applying(const LogEntry &entry) = 0;
+    [[nodiscard]] virtual bool keeps(std::string_view key) const = 0;
+
+    // Whether a snapshot of this server has a key, and where that can end. Empty: nowhere
+    struct Piece {
+        bool here = true;
+        std::string end;
+    };
+    [[nodiscard]] virtual Piece piece(std::string_view key, std::uint64_t snapshot) const = 0;
+    // Read from another server, below its versions of the same snapshot. The keys are those of one piece.
+    [[nodiscard]] virtual Status get(std::uint64_t snapshot, std::string_view key, PageValue *out_value) const = 0;
+    struct Row {
+        std::string key;
+        PageValue value;
+    };
+    // The next rows, up to about limit. An empty end is none. out_done: there are no more.
+    [[nodiscard]] virtual Status scan(std::uint64_t snapshot, std::string_view start, bool after, std::string_view end, std::size_t limit,
+                                      std::vector<Row> *out_rows, bool *out_done) const = 0;
+    // The ranges that this server does not keep, in order. A checkpoint of that snapshot leaves them out.
+    struct Range {
+        std::string begin, end;
+    };
+    [[nodiscard]] virtual std::vector<Range> absent(std::uint64_t snapshot) const = 0;
+};
+
 // The lock that another transaction held when WRITE_BUSY was returned.
 struct LockConflict {
     std::string key;
@@ -166,6 +201,12 @@ public:
     void set_auto_prune_threshold(std::size_t threshold);
 
     [[nodiscard]] Status begin(MvccTransaction *out_tx);
+    // Reads what was committed up to this snapshot, which has to be applied already. STALE_SNAPSHOT:
+    // its versions are gone. See hold.
+    [[nodiscard]] Status begin_at(MvccTransaction *out_tx, std::uint64_t snapshot);
+    // Keeps the versions that snapshots from this one on need, also when no transaction here uses them. 0: only
+    // those of transactions
+    void hold(std::uint64_t snapshot);
 
     [[nodiscard]] Status get(const MvccTransaction &tx,
                              std::string_view key,
@@ -193,6 +234,10 @@ public:
     // none. Reads much less than a scan.
     [[nodiscard]] Status split(const MvccTransaction &tx, std::string_view start, std::string_view end,
                                std::size_t rows, std::string *out_key) const;
+
+    // Up to limit rows of the range, from start on or after it. An empty end is none.
+    [[nodiscard]] Status scan_page(const MvccTransaction &tx, std::string_view start, bool after, std::string_view end,
+                                   std::size_t limit, std::vector<MvccRow> *out_rows) const;
 
     // Protect an existing, snapshot-visible key until the transaction ends.
     // Other guards may coexist. A writer to the guarded key must retry while
@@ -254,6 +299,10 @@ public:
     // it is written here, and seen by others once apply() was called for it.
     // memory_bytes limits the entries that stay in memory for servers that need them again.
     void join_log(CommonLog *log, std::size_t memory_bytes);
+    // Before the first transaction, and before the log is read. Must live longer than the store's last use.
+    void set_placement(Placement *placement) { placement_ = placement; }
+    // Whether anything of this range is still here, also as an old version
+    [[nodiscard]] Status has_any(std::string_view start, std::string_view end, bool *out_found) const;
     // After a start: looks for the entries before the checkpoint that the files still have,
     // so that LogReader finds them for a server that was away.
     [[nodiscard]] Status read_history();
@@ -335,6 +384,7 @@ private:
         std::uint64_t latest_guarded_write_ts = 0;
     };
 
+    void open_tx_locked(MvccTransaction &tx, std::uint64_t snapshot, std::shared_ptr<const Base> base);
     void release_tx_locked(MvccTransaction &tx);
     void prune_locked(std::size_t max_entries, MvccPruneStats *out_stats);
     [[nodiscard]] Status acquire(MvccTransaction &tx, std::string_view key, LockMode mode);
@@ -349,6 +399,8 @@ private:
     };
     [[nodiscard]] Status scan_range(const MvccTransaction &tx, std::string_view start, bool after, const Range &range,
                                     std::size_t limit, std::vector<MvccRow> *out_rows) const;
+    [[nodiscard]] Status scan_piece(const MvccTransaction &tx, std::string_view start, bool after, const Range &range, bool here,
+                                    std::size_t limit, std::vector<MvccRow> &rows) const;
     // Positions of the first and the last record
     struct Place {
         std::uint64_t first = 0;
@@ -410,9 +462,18 @@ private:
     // Versions up to the oldest state on disk that is in use can leave memory.
     std::shared_ptr<const Base> base_;
     std::multiset<std::uint64_t> active_bases_;
+    // Older ones that snapshots from held_ on can need
+    std::deque<std::shared_ptr<const Base>> old_bases_;
+    std::uint64_t held_ = 0;
+    std::uint64_t pruned_to_ = 0; // Older snapshots may miss versions.
     std::uint64_t trimmed_to_ = 0;
     std::uint64_t trim_to_ = 0; // Of the pass that runs, 0 for none
     std::string trim_key_;      // Where it goes on
+
+    Placement *placement_ = nullptr;
+    // When keys that others keep were written by this server, as long as a transaction could overlap
+    std::map<std::string, std::uint64_t, std::less<>> away_;
+    std::deque<std::pair<std::uint64_t, std::string>> away_order_;
 
     CommonLog *common_ = nullptr;
     std::deque<Slot> slots_; // Without gaps. The last ones may not be applied yet.

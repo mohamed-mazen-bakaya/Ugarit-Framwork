@@ -30,6 +30,16 @@ Framework v13 adds `MvccStore::append()`. A transaction adds values to a list un
 which have the time of the commit. So a reader that goes on behind the last key it knows misses no value of a transaction that
 commits later.
 
+## Several servers with the same data
+
+Framework v14 has the parts for a cluster of servers. `Raft` decides which server is the main one and which transactions
+are final, without threads, files and connections of its own. With `MvccStore::join_log()` every transaction is an entry
+of a common log, which has the same index on all servers: the main server waits with `commit()` until a majority has the
+entry on disk, and the others get it with `append_entries()` and `apply()`. The write-ahead log is this common log, so
+nothing is written twice. `LogReader` reads older entries from its files for a server that was away, and `write_copy()`
+takes a full copy when the files do not go back so far. Writes on a server that is not the main one fail with
+`UGARIT_ERR_READ_ONLY`. A store that does not join a common log works as before.
+
 ## Bounded catalog maintenance
 
 Framework v7 includes ordered snapshot pages via
@@ -52,7 +62,7 @@ verifier keys. The existing in-memory store constructor continues to work.
 The C ABI is unchanged.
 
 ## Standards & ABI Boundary
-- **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..13`.
+- **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..14`.
 - **Internal C (`src/c/*.c`)**: ISO C23 (`-std=c23`, probed via `check_c_source_compiles` for `__STDC_VERSION__ >= 202000L`, single-argument `static_assert`, `bool`, and `nullptr` so both GCC 14.2+ and Clang 18.1+ are supported).
 - **Internal C++ (`include/ugarit/framework/*.hpp`, `src/cpp/*.cpp`)**: ISO C++20 (`-std=c++20`), including `StatusDetail` in `status.hpp`.
 

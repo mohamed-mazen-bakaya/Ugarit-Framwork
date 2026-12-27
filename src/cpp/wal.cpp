@@ -978,6 +978,8 @@ Status WalEngine::open(
     manifest_ = std::move(m);
     dir_lock_ = std::move(lock);
     last_lsn_ = rec.last_replayed_lsn;
+    synced_lsn_ = last_lsn_;
+    unsynced_bytes_ = 0U;
     next_slot_seq_ = rec.next_slot_seq;
     total_wal_bytes_ = rec.total_wal_bytes;
     active_seg_num_ = rec.active_seg_num;
@@ -1135,7 +1137,8 @@ Status WalEngine::write_watermark_slot_locked(std::uint64_t acked_lsn) {
 
 Status WalEngine::append_batch(
     const std::vector<WalRecordInput> &records,
-    std::uint64_t *out_last_lsn) {
+    std::uint64_t *out_last_lsn,
+    bool sync) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!open_) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "WalEngine not open");
@@ -1164,6 +1167,11 @@ Status WalEngine::append_batch(
         Status rst = seal_active_segment_locked();
         if (!rst.ok()) return rst;
     }
+    // Recovery accepts a damaged end only up to the size of one batch.
+    if (unsynced_bytes_ != 0U && unsynced_bytes_ + 40ULL + payload_bytes > cfg_.max_group_commit_batch_bytes) {
+        Status sst = sync_locked();
+        if (!sst.ok()) return sst;
+    }
 
     // Defect 7 fix: O(1) incremental total WAL byte cap check.
     if (total_wal_bytes_ + 40ULL + payload_bytes > cfg_.max_total_wal_bytes) {
@@ -1171,7 +1179,7 @@ Status WalEngine::append_batch(
     }
 
     const std::uint64_t first_lsn = last_lsn_ + 1ULL;
-    const std::uint64_t dur_through = first_lsn - 1ULL;
+    const std::uint64_t dur_through = synced_lsn_;
 
     std::array<std::uint8_t, 32> master{};
     Status st = ks_->get_master_key(manifest_.active_key_id, &master);
@@ -1228,9 +1236,6 @@ Status WalEngine::append_batch(
 
     // Step (1): write batch and fsync WAL.
     st = seg_handle_->pwrite(active_seg_size_, batch_buf.data(), batch_buf.size());
-    if (st.ok()) {
-        st = seg_handle_->fsync();
-    }
     if (!st.ok()) {
         poisoned_ = true;
         return Status::Error(UGARIT_ERR_POISONED, StatusDetail::OUTCOME_UNKNOWN, "WAL write/fsync failed: poisoned");
@@ -1242,10 +1247,9 @@ Status WalEngine::append_batch(
     active_seg_size_ += batch_buf.size();
     total_wal_bytes_ += batch_buf.size();
     last_lsn_ = cur_lsn - 1ULL;
-
-    // Step (2): under strict_attested, write & fsync 64B watermark BEFORE acknowledging commit to caller.
-    if (cfg_.durability_mode == DurabilityMode::STRICT_ATTESTED && !cfg_.is_standby) {
-        st = write_watermark_slot_locked(last_lsn_);
+    unsynced_bytes_ += batch_buf.size();
+    if (sync) {
+        st = sync_locked();
         if (!st.ok()) return st;
     }
 
@@ -1253,6 +1257,30 @@ Status WalEngine::append_batch(
     if (out_last_lsn) {
         *out_last_lsn = last_lsn_;
     }
+    return Status::Ok();
+}
+
+Status WalEngine::sync() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!open_ || poisoned_ || !seg_handle_) {
+        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "WAL not open");
+    }
+    return sync_locked();
+}
+
+Status WalEngine::sync_locked() {
+    if (synced_lsn_ == last_lsn_) return Status::Ok();
+    if (!seg_handle_->fsync().ok()) {
+        poisoned_ = true;
+        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::OUTCOME_UNKNOWN, "WAL write/fsync failed: poisoned");
+    }
+    // Step (2): under strict_attested, write & fsync 64B watermark BEFORE acknowledging commit to caller.
+    if (cfg_.durability_mode == DurabilityMode::STRICT_ATTESTED && !cfg_.is_standby) {
+        const Status st = write_watermark_slot_locked(last_lsn_);
+        if (!st.ok()) return st;
+    }
+    synced_lsn_ = last_lsn_;
+    unsynced_bytes_ = 0U;
     return Status::Ok();
 }
 
@@ -1269,6 +1297,7 @@ Status WalEngine::write_attestation_batch_locked() {
         poisoned_ = true;
         return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "WAL poisoned");
     }
+    if (const Status synced = sync_locked(); !synced.ok()) return synced;
     const std::uint64_t first_lsn = last_lsn_ + 1ULL;
     const std::uint64_t dur_through = last_lsn_;
 
@@ -1367,7 +1396,27 @@ Status WalEngine::forget_sealed_segments(std::uint64_t last_seg_num) {
     Status st = ManifestStore::publish(fs_, data_dir_, next_m);
     if (!st.ok()) return st;
     manifest_ = std::move(next_m);
+    // The limit is about the files that are there.
+    std::uint64_t total = active_seg_size_;
+    for (const auto &s : manifest_.sealed_segments) {
+        std::unique_ptr<FileHandle> file;
+        std::uint64_t size = 0;
+        const std::string path = data_dir_ + "/" + format_segment_filename(manifest_.generation_id, s.seg_num);
+        if (!fs_->open(path, OpenOptions{.read = true}, &file).ok()) continue;
+        if (file->file_size(&size).ok()) total += size;
+        (void)file->close();
+    }
+    total_wal_bytes_ = total;
     return Status::Ok();
+}
+
+std::vector<std::uint64_t> WalEngine::segment_starts() const {
+    const std::lock_guard<std::mutex> lk(mu_);
+    std::vector<std::uint64_t> out;
+    for (const auto &s : manifest_.sealed_segments) out.push_back(s.base_lsn);
+    if (open_) out.push_back(active_seg_base_lsn_);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 Status WalEngine::seal_active_segment_locked() {
@@ -1381,6 +1430,7 @@ Status WalEngine::seal_active_segment_locked() {
 
     // Defect 4 fix: keep seg_handle_ open until fsync, SHA-256 finalization, and manifest publish all succeed!
     Status st = seg_handle_->fsync();
+    if (st.ok()) st = sync_locked();
     if (!st.ok()) {
         poisoned_ = true;
         return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "Seal fsync failed");
@@ -1461,6 +1511,83 @@ Status WalEngine::record_checkpoint(std::uint64_t checkpoint_lsn, const std::str
     if (!st.ok()) return st;
     manifest_ = std::move(next_m);
     return Status::Ok();
+}
+
+Status WalReader::next(std::vector<WalRecord> *out_records) {
+    out_records->clear();
+    const auto damaged = [] { return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "A file of the log is damaged"); };
+    for (;;) {
+        std::uint64_t generation = 0, end = 0, limit = 0;
+        bool sealed = false;
+        std::string path;
+        {
+            const std::lock_guard<std::mutex> lk(wal_.mu_);
+            if (!wal_.open_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The log is closed");
+            if (next_lsn_ > wal_.synced_lsn_) return Status::Ok();
+            generation = wal_.manifest_.generation_id;
+            std::uint64_t number = segment_;
+            const auto &closed = wal_.manifest_.sealed_segments;
+            if (number == 0U) {
+                const auto it = std::find_if(closed.begin(), closed.end(), [&](const auto &s) { return next_lsn_ >= s.base_lsn && next_lsn_ <= s.end_lsn; });
+                number = it != closed.end() ? it->seg_num : next_lsn_ >= wal_.active_seg_base_lsn_ ? wal_.active_seg_num_ : 0U;
+                if (number == 0U) return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "The log does not go back so far");
+            }
+            sealed = number != wal_.active_seg_num_;
+            limit = wal_.cfg_.max_group_commit_batch_bytes;
+            if (!sealed) end = wal_.active_seg_size_;
+            if (!file_) {
+                path = wal_.data_dir_ + "/" + WalEngine::format_segment_filename(generation, number);
+                Status st = wal_.fs_->open(path, OpenOptions{.read = true}, &file_);
+                if (!st.ok()) return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "The log does not go back so far");
+                segment_ = number;
+                at_ = 64U;
+            }
+        }
+        if (sealed) {
+            const Status st = file_->file_size(&end);
+            if (!st.ok()) return st;
+        }
+        if (at_ >= end) {
+            if (!sealed) return Status::Ok();
+            (void)file_->close();
+            file_.reset();
+            ++segment_; // Files of the log have no gaps. The next one is there or was removed.
+            continue;
+        }
+        std::array<std::uint8_t, 40> head{};
+        std::size_t got = 0;
+        Status st = file_->pread(at_, head.data(), head.size(), &got);
+        if (!st.ok()) return st;
+        const std::uint32_t payload = read_le32(head.data() + 24);
+        if (got != head.size() || std::memcmp(head.data(), BATCH_MAGIC.data(), 4) != 0 || payload + 40ULL > limit) return damaged();
+        std::vector<std::uint8_t> bytes(payload);
+        if (payload != 0U) {
+            st = file_->pread(at_ + 40U, bytes.data(), bytes.size(), &got);
+            if (!st.ok()) return st;
+            if (got != bytes.size()) return damaged();
+        }
+        at_ += 40U + payload;
+        for (std::size_t pos = 0; pos < bytes.size();) {
+            const std::uint8_t *rh = bytes.data() + pos;
+            if (bytes.size() - pos < 40U || std::memcmp(rh, REC_MAGIC.data(), 4) != 0) return damaged();
+            const std::uint32_t rplen = read_le32(rh + 16);
+            if (rplen < 12U || bytes.size() - pos < 28ULL + rplen) return damaged();
+            WalRecord record;
+            record.lsn = read_le64(rh + 4);
+            std::array<std::uint8_t, 16> place{};
+            write_le64(place.data(), generation);
+            write_le64(place.data() + 8, record.lsn);
+            if (ugarit_crc32c(ugarit_crc32c(0U, place.data(), place.size()), rh + 24, rplen) != read_le32(rh + 24 + rplen)) return damaged();
+            record.type = static_cast<WalRecordType>(read_le16(rh + 24));
+            record.tx_id = read_le64(rh + 28);
+            record.body.assign(rh + 36, rh + 24 + rplen);
+            pos += 28U + static_cast<std::size_t>(rplen);
+            if (record.lsn < next_lsn_) continue;
+            next_lsn_ = record.lsn + 1U;
+            out_records->push_back(std::move(record));
+        }
+        if (!out_records->empty()) return Status::Ok();
+    }
 }
 
 std::uint32_t WalEngine::max_batch_bytes() const {

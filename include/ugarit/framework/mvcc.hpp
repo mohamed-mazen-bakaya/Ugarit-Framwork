@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -41,10 +43,39 @@ struct PageCheckpoint {
     PageRoot root{};
     std::uint64_t snapshot_ts = 0;
     std::uint64_t wal_lsn = 0;
+    std::uint64_t term = 0; // Of the last commit, in a cluster
 
     [[nodiscard]] std::vector<std::uint8_t> encode() const;
     [[nodiscard]] static bool is_one(const std::vector<std::uint8_t> &bytes);
     [[nodiscard]] static Status decode(const std::vector<std::uint8_t> &bytes, PageCheckpoint *out);
+};
+
+// One transaction in the log that all servers of a cluster have. Its index is the time of
+// the commit, so a snapshot of one server has the same rows as the same one of the others.
+struct LogWrite {
+    std::string key;
+    PageValue value; // None: the key is deleted.
+};
+struct LogEntry {
+    std::uint64_t index = 0;
+    std::uint64_t term = 0;
+    std::uint64_t time_us = 0; // Since 1970, UTC
+    std::vector<LogWrite> writes; // In the order of the keys
+
+    [[nodiscard]] std::size_t bytes() const;
+    [[nodiscard]] std::vector<std::uint8_t> encode() const;
+    [[nodiscard]] static Status decode(const std::uint8_t *data, std::size_t size, LogEntry *out);
+};
+using LogEntryPtr = std::shared_ptr<const LogEntry>;
+
+// What the store asks and tells the part that keeps the servers of a cluster together
+class CommonLog {
+public:
+    virtual ~CommonLog() = default;
+    // The term in which this server is the main one and has everything older, or 0
+    [[nodiscard]] virtual std::uint64_t writable_term() const noexcept = 0;
+    // This server has written an entry of its own to its disk. A majority has to do the same.
+    virtual void appended(std::uint64_t term, std::uint64_t index) = 0;
 };
 
 // The lock that another transaction held when WRITE_BUSY was returned.
@@ -94,6 +125,8 @@ private:
         std::vector<std::uint8_t> value;
     };
     std::vector<Appended> appended_; // Their keys are made at the commit.
+    std::uint64_t term_ = 0;          // Of the cluster when it began
+    std::uint64_t copy_ = 0;          // Which content of the store it reads
     std::set<std::string, std::less<>> guarded_keys_;
 
     // The value that a write replaced, kept while there is a savepoint.
@@ -213,7 +246,47 @@ public:
     Status prune(std::size_t max_entries = static_cast<std::size_t>(-1),
                  MvccPruneStats *out_stats = nullptr);
 
-    [[nodiscard]] Status replay_wal_records(const std::vector<WalRecord> &records);
+    // The last entries of the common log of a cluster are applied too, or with keep_tail
+    // they wait for apply(), because this server does not know whether a majority has them.
+    [[nodiscard]] Status replay_wal_records(const std::vector<WalRecord> &records, bool keep_tail = false);
+
+    // ---- Servers of a cluster. From join_log on every commit is an entry of the common log:
+    // it is written here, and seen by others once apply() was called for it.
+    // memory_bytes limits the entries that stay in memory for servers that need them again.
+    void join_log(CommonLog *log, std::size_t memory_bytes);
+    // After a start: looks for the entries before the checkpoint that the files still have,
+    // so that LogReader finds them for a server that was away.
+    [[nodiscard]] Status read_history();
+    // Commits that still wait return, and their outcome is not known.
+    void abandon_waiting();
+    // The main server writes something of its own. The index is the one of the new entry.
+    [[nodiscard]] Status propose(std::uint64_t term, std::vector<LogWrite> writes, std::uint64_t *out_index);
+    // A standby stores entries of the main server, which follow each other. Entries it has
+    // already are left out, and other ones in their place are replaced. STALE_GENERATION: an
+    // entry that is applied would have to be replaced, so this server needs a copy.
+    [[nodiscard]] Status append_entries(const std::vector<LogEntryPtr> &entries);
+    // A majority has the entries up to index. Calls watch with false before a transaction can
+    // see an entry, and with true after it, before the next one.
+    void apply(std::uint64_t index, const std::function<void(const LogEntry &, bool applied)> &watch = {});
+    [[nodiscard]] std::uint64_t last_index() const;
+    [[nodiscard]] std::optional<std::uint64_t> term_at(std::uint64_t index) const;
+    // Of a different log: the last index before the term of this entry, as a place to look on
+    [[nodiscard]] std::uint64_t before_term_of(std::uint64_t index) const;
+    // The newest value of a key, also in an entry that is not applied yet
+    [[nodiscard]] Status newest(std::string_view key, PageValue *out_value) const;
+    // Entries from an index on, at least one and about so many bytes. Empty when the first
+    // one is not in memory. Then LogReader has it, if the files of the log are still there.
+    [[nodiscard]] std::vector<LogEntryPtr> entries(std::uint64_t from, std::uint64_t to, std::size_t bytes) const;
+    // The position in the files where this entry begins or something before it. 0: not known
+    [[nodiscard]] std::uint64_t log_position(std::uint64_t index) const;
+
+    // Writes a whole content, sorted by key, beside the current one, which can still be read.
+    [[nodiscard]] Status write_copy(const PageStore::ChangeSource &rows, PageCheckpoint *out_copy);
+    // The content belongs to the commit with this index. Gives it the place in the log that
+    // the checkpoint has to be stored with. Nobody may use the store from here to install_copy.
+    [[nodiscard]] Status place_copy(std::uint64_t index, std::uint64_t term, PageCheckpoint *copy);
+    // Open transactions fail from now on.
+    void install_copy(const PageCheckpoint &copy);
 
     [[nodiscard]] Status serialize_snapshot(std::uint64_t *out_snapshot_ts,
                                             std::vector<std::uint8_t> *out_bytes,
@@ -276,13 +349,47 @@ private:
     };
     [[nodiscard]] Status scan_range(const MvccTransaction &tx, std::string_view start, bool after, const Range &range,
                                     std::size_t limit, std::vector<MvccRow> *out_rows) const;
-    [[nodiscard]] Status append_to_log(WalEngine &wal, const MvccTransaction &tx, std::uint64_t *out_lsn);
+    // Positions of the first and the last record
+    struct Place {
+        std::uint64_t first = 0;
+        std::uint64_t last = 0;
+    };
+    [[nodiscard]] Status append_to_log(WalEngine &wal, std::uint64_t tx_id, const LogEntry &entry, bool sync, Place *out_place);
+    [[nodiscard]] Status refuse_write(const MvccTransaction &tx) const;
+    // An entry of the common log that waits, or stays for others
+    struct Waiter {
+        enum class State { Waits, Applied, Lost, Unknown };
+        std::mutex mu;
+        std::condition_variable changed;
+        State state = State::Waits;
+
+        void set(State next);
+    };
+    struct Slot {
+        LogEntryPtr entry;
+        Place place;
+        std::set<std::string, std::less<>> guards;
+        std::shared_ptr<Waiter> waiter;
+    };
+    using Terms = std::vector<std::pair<std::uint64_t, std::uint64_t>>; // The first index of each term
+    using Marks = std::deque<std::pair<std::uint64_t, std::uint64_t>>;  // Index and position, for some entries
+    static void add_place(std::uint64_t index, std::uint64_t term, std::uint64_t lsn, Terms *terms, Marks *marks);
+    static void cut_places(std::uint64_t from, Terms *terms, Marks *marks);
+    void reset_log_locked();
+    void push_slot_locked(Slot &&slot);
+    void cut_log_locked(std::uint64_t from);
+    void apply_slot_locked(Slot &slot);
+    void forget_slots_locked();
+    [[nodiscard]] std::optional<std::uint64_t> term_at_locked(std::uint64_t index) const;
+    [[nodiscard]] Status wait_for_majority(const CommonLog &log, std::uint64_t term, Waiter &waiter);
     struct LogKey {
         std::uint32_t id = 0;
         std::array<std::uint8_t, 16> salt{};
         std::array<std::uint8_t, 32> key{};
     };
     [[nodiscard]] Status derive_log_key(LogKey *key) const;
+    [[nodiscard]] Status open_log_key(const std::vector<std::uint8_t> &begin, LogKey *key) const;
+    [[nodiscard]] static Status read_write(const WalRecord &record, const LogKey *key, std::uint32_t number, LogWrite *out);
     static const Version *find_visible_version(const KeyState &ks,
                                                std::uint64_t snapshot_ts);
 
@@ -307,8 +414,44 @@ private:
     std::uint64_t trim_to_ = 0; // Of the pass that runs, 0 for none
     std::string trim_key_;      // Where it goes on
 
+    CommonLog *common_ = nullptr;
+    std::deque<Slot> slots_; // Without gaps. The last ones may not be applied yet.
+    std::size_t slot_bytes_ = 0;
+    std::size_t max_slot_bytes_ = 0;
+    std::uint64_t last_index_ = 0;
+    std::uint64_t applied_term_ = 0;
+    Terms terms_{{0U, 0U}};
+    Marks marks_;
+    std::uint64_t copies_ = 0;
+
+    friend class LogReader;
     std::function<Status(std::uint32_t, PageKey *)> log_key_;
     LogKey log_session_{}; // Used below commit_order_mu_
+};
+
+// Reads entries of the common log from the files, for a server that was away for longer.
+class LogReader {
+public:
+    // Begins at an entry, whose position the store must know.
+    LogReader(MvccStore &store, WalEngine &wal, std::uint64_t from);
+    ~LogReader();
+    LogReader(const LogReader &) = delete;
+    LogReader &operator=(const LogReader &) = delete;
+
+    [[nodiscard]] std::uint64_t next_index() const noexcept { return next_; }
+    // At least one entry, up to the index to, and about so many bytes. NOT_FOUND: the
+    // files do not go back so far.
+    [[nodiscard]] Status read(std::uint64_t to, std::size_t bytes, std::vector<LogEntryPtr> *out_entries);
+
+private:
+    MvccStore &store_;
+    std::optional<WalReader> wal_;
+    std::uint64_t next_;
+    std::shared_ptr<LogEntry> open_; // Of which the end was not read yet
+    std::uint64_t open_tx_ = 0;
+    std::uint32_t number_ = 0;
+    MvccStore::LogKey key_;
+    std::deque<WalRecord> records_;
 };
 
 using TxnManager = MvccStore;

@@ -128,6 +128,9 @@ public:
         const std::vector<std::uint8_t> &wrapped,
         std::vector<std::uint8_t> *out_plaintext) override;
 
+    // A key for something else, which the same file always gives
+    [[nodiscard]] Status derive(std::string_view purpose, std::array<std::uint8_t, 32> *out_key) const;
+
 private:
     [[nodiscard]] Status load_kek_bytes(std::array<std::uint8_t, 32> *out_key) const;
 

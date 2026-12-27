@@ -43,6 +43,7 @@ def main() -> int:
         "UGARIT_ERR_TLS": 11,
         "UGARIT_ERR_STALE_GENERATION": 12,
         "UGARIT_ERR_KEY_MISMATCH": 13,
+        "UGARIT_ERR_READ_ONLY": 14,
     }
 
     status_enum = ffi.typeof("enum ugarit_status_code")

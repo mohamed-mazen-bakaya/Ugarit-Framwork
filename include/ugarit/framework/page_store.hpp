@@ -67,6 +67,7 @@ enum class PageRewrite {
     None,
     Compact,    // Blocks behind the used size of the file, which move to free places
     Everything, // All blocks, for a new key
+    Replace,    // Only the changes. Nothing of the old content stays.
 };
 
 struct PageStoreOptions {

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <array>
 #include <cstring>
+#include <iterator>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 
@@ -15,6 +17,7 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> MVCC_SNAP_MAGIC = {'U', 'G', 'M', 'V', 'C', 'C', '0', '1'};
 constexpr std::array<std::uint8_t, 8> PAGE_SNAP_MAGIC = {'U', 'G', 'P', 'A', 'G', 'E', '0', '2'};
+constexpr std::array<std::uint8_t, 8> CLUSTER_SNAP_MAGIC = {'U', 'G', 'P', 'A', 'G', 'E', '0', '3'}; // With a term
 constexpr std::size_t kAutoPruneBatch = 64U;
 constexpr std::size_t kTrimBatch = 256U;
 // About what a version needs besides its key and value
@@ -125,23 +128,35 @@ Status seal_log_body(const std::array<std::uint8_t, 32> &key, WalRecordType type
     return Status::Ok();
 }
 
+std::uint64_t now_us() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
 // Microseconds since 1970 (UTC), little endian. A restore up to a point in time reads them.
-std::vector<std::uint8_t> encode_commit_time() {
-    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    std::vector<std::uint8_t> out(8U);
-    for (std::size_t i = 0; i < out.size(); ++i) {
-        out[i] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(now) >> (8U * i));
+// An entry of the common log of a cluster has its term and index behind it.
+std::vector<std::uint8_t> encode_commit(const LogEntry &entry) {
+    std::vector<std::uint8_t> out;
+    append_le64(out, entry.time_us);
+    if (entry.term != 0U) {
+        append_le64(out, entry.term);
+        append_le64(out, entry.index);
     }
     return out;
+}
+
+Status corrupt_log(const char *what) {
+    return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, std::string("The log is damaged: ") + what);
 }
 
 } // namespace
 
 std::vector<std::uint8_t> PageCheckpoint::encode() const {
-    std::vector<std::uint8_t> out(PAGE_SNAP_MAGIC.begin(), PAGE_SNAP_MAGIC.end());
+    const auto &magic = term == 0U ? PAGE_SNAP_MAGIC : CLUSTER_SNAP_MAGIC;
+    std::vector<std::uint8_t> out(magic.begin(), magic.end());
     append_le64(out, snapshot_ts);
     append_le64(out, wal_lsn);
+    if (term != 0U) append_le64(out, term);
     const auto tree = root.encode();
     out.insert(out.end(), tree.begin(), tree.end());
     append_le32(out, ugarit_crc32c(0U, out.data(), out.size()));
@@ -149,17 +164,20 @@ std::vector<std::uint8_t> PageCheckpoint::encode() const {
 }
 
 bool PageCheckpoint::is_one(const std::vector<std::uint8_t> &bytes) {
-    return bytes.size() >= PAGE_SNAP_MAGIC.size() && std::equal(PAGE_SNAP_MAGIC.begin(), PAGE_SNAP_MAGIC.end(), bytes.begin());
+    const auto begins = [&](const auto &magic) { return bytes.size() >= magic.size() && std::equal(magic.begin(), magic.end(), bytes.begin()); };
+    return begins(PAGE_SNAP_MAGIC) || begins(CLUSTER_SNAP_MAGIC);
 }
 
 Status PageCheckpoint::decode(const std::vector<std::uint8_t> &bytes, PageCheckpoint *out) {
-    if (!is_one(bytes) || bytes.size() != 28U + PageRoot::kEncodedBytes ||
+    const std::size_t head = is_one(bytes) && bytes[7] == CLUSTER_SNAP_MAGIC[7] ? 32U : 24U;
+    if (!is_one(bytes) || bytes.size() != head + 4U + PageRoot::kEncodedBytes ||
         ugarit_crc32c(0U, bytes.data(), bytes.size() - 4U) != read_le32(bytes.data() + bytes.size() - 4U) ||
-        !PageRoot::decode(bytes.data() + 24U, PageRoot::kEncodedBytes, &out->root)) {
+        !PageRoot::decode(bytes.data() + head, PageRoot::kEncodedBytes, &out->root)) {
         return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "The checkpoint file is damaged");
     }
     out->snapshot_ts = read_le64(bytes.data() + 8U);
     out->wal_lsn = read_le64(bytes.data() + 16U);
+    out->term = head == 32U ? read_le64(bytes.data() + 24U) : 0U;
     return Status::Ok();
 }
 
@@ -190,6 +208,8 @@ MvccTransaction &MvccTransaction::operator=(MvccTransaction &&other) noexcept {
         active_ = std::exchange(other.active_, false);
         write_set_ = std::move(other.write_set_);
         appended_ = std::move(other.appended_);
+        term_ = std::exchange(other.term_, 0U);
+        copy_ = std::exchange(other.copy_, 0U);
         guarded_keys_ = std::move(other.guarded_keys_);
         undo_ = std::move(other.undo_);
         savepoints_ = std::move(other.savepoints_);
@@ -235,15 +255,18 @@ void MvccStore::release_tx_locked(MvccTransaction &tx) {
     tx.guarded_keys_.clear();
     tx.undo_.clear();
     tx.savepoints_.clear();
-    auto sit = active_snapshots_.find(tx.snapshot_ts_);
-    if (sit != active_snapshots_.end()) {
-        active_snapshots_.erase(sit);
+    if (tx.copy_ == copies_) {
+        auto sit = active_snapshots_.find(tx.snapshot_ts_);
+        if (sit != active_snapshots_.end()) {
+            active_snapshots_.erase(sit);
+        }
+        if (tx.base_) {
+            active_bases_.erase(active_bases_.find(tx.base_->ts));
+            tx.base_.reset();
+            trim_locked(kTrimBatch);
+        }
     }
-    if (tx.base_) {
-        active_bases_.erase(active_bases_.find(tx.base_->ts));
-        tx.base_.reset();
-        trim_locked(kTrimBatch);
-    }
+    tx.base_.reset();
     tx.write_set_.clear();
     tx.appended_.clear();
     tx.active_ = false;
@@ -364,9 +387,10 @@ Status MvccStore::acquire(MvccTransaction &tx, std::string_view key, LockMode mo
     {
         const std::lock_guard<TurnMutex> lk(mu_);
         const auto it = index_.find(key);
-        stale = it != index_.end() &&
-                (it->second.latest_commit_ts > tx.snapshot_ts_ ||
-                 (mode != LockMode::GUARD && it->second.latest_guarded_write_ts > tx.snapshot_ts_));
+        stale = tx.copy_ != copies_ ||
+                (it != index_.end() &&
+                 (it->second.latest_commit_ts > tx.snapshot_ts_ ||
+                  (mode != LockMode::GUARD && it->second.latest_guarded_write_ts > tx.snapshot_ts_)));
     }
     if (!stale) return Status::Ok();
     locks_->unlock(tx.tx_id_, before);
@@ -378,6 +402,7 @@ Status MvccStore::lock_key(MvccTransaction &tx, std::string_view key, LockMode m
     if (!tx.active_ || tx.store_ != this || key.empty()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::lock_key arguments");
     }
+    if (const Status st = refuse_write(tx); !st.ok()) return st;
     return acquire(tx, key, mode);
 }
 
@@ -397,6 +422,8 @@ Status MvccStore::refresh(MvccTransaction &tx) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Only a transaction without writes gets a new snapshot");
     }
     const std::lock_guard<TurnMutex> lk(mu_);
+    if (tx.copy_ != copies_) return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "This server got a new copy of the data, so the transaction has ended");
+    tx.term_ = common_ != nullptr ? common_->writable_term() : 0U;
     active_snapshots_.erase(active_snapshots_.find(tx.snapshot_ts_));
     tx.snapshot_ts_ = committed_ts_;
     active_snapshots_.insert(tx.snapshot_ts_);
@@ -465,6 +492,8 @@ Status MvccStore::begin(MvccTransaction *out_tx) {
     out_tx->undo_.clear();
     out_tx->savepoints_.clear();
     out_tx->conflict_.reset();
+    out_tx->term_ = common_ != nullptr ? common_->writable_term() : 0U;
+    out_tx->copy_ = copies_;
     active_snapshots_.insert(out_tx->snapshot_ts_);
     out_tx->base_ = base_;
     if (base_) active_bases_.insert(base_->ts);
@@ -475,6 +504,7 @@ Status MvccStore::begin(MvccTransaction *out_tx) {
 Status MvccStore::find(const MvccTransaction &tx, std::string_view key, PageValue *out_value) const {
     {
         const std::lock_guard<TurnMutex> lk(mu_);
+        if (tx.copy_ != copies_) return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "This server got a new copy of the data, so the transaction has ended");
         const auto it = index_.find(key);
         const Version *vis = it == index_.end() ? nullptr : find_visible_version(it->second, tx.snapshot_ts_);
         if (vis != nullptr || !tx.base_) {
@@ -618,6 +648,7 @@ Status MvccStore::scan_range(const MvccTransaction &tx, std::string_view start, 
             memory.part.clear();
             memory.at = 0;
             const std::lock_guard<TurnMutex> lk(mu_);
+            if (tx.copy_ != copies_) return Status::Error(UGARIT_ERR_STALE_SNAPSHOT, StatusDetail::NONE, "This server got a new copy of the data, so the transaction has ended");
             auto it = memory_after ? index_.upper_bound(memory_key) : index_.lower_bound(memory_key);
             const std::string *last = nullptr;
             for (std::size_t n = 0; n < 1024U && memory.part.size() < wanted; ++n, ++it) {
@@ -683,6 +714,7 @@ Status MvccStore::write(MvccTransaction &tx, std::string_view key, MvccTransacti
     if (!tx.active_ || tx.store_ != this || key.empty()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore write arguments");
     }
+    if (const Status st = refuse_write(tx); !st.ok()) return st;
     std::string owned_key(key);
     const auto own = tx.write_set_.find(owned_key);
     if (own == tx.write_set_.end()) {
@@ -707,6 +739,33 @@ Status MvccStore::del(MvccTransaction &tx, std::string_view key) {
     return write(tx, key, {true, {}});
 }
 
+Status MvccStore::open_log_key(const std::vector<std::uint8_t> &begin, LogKey *key) const {
+    if (begin.size() != 20U || !log_key_) return corrupt_log("the beginning of a transaction is wrong");
+    const std::uint32_t id = read_le32(begin.data());
+    if (id == key->id && std::equal(key->salt.begin(), key->salt.end(), begin.begin() + 4)) return Status::Ok();
+    key->id = id;
+    std::copy(begin.begin() + 4, begin.end(), key->salt.begin());
+    return derive_log_key(key);
+}
+
+Status MvccStore::read_write(const WalRecord &record, const LogKey *key, std::uint32_t number, LogWrite *out) {
+    std::vector<std::uint8_t> opened;
+    if (key != nullptr) {
+        opened = record.body;
+        const Status st = seal_log_body(key->key, record.type, record.tx_id, number, false, &opened);
+        if (!st.ok()) return st;
+    }
+    const auto &body = key != nullptr ? opened : record.body;
+    if (record.type == WalRecordType::PUT) {
+        std::vector<std::uint8_t> value;
+        if (!decode_wal_put(body, &out->key, &value)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Corrupt MVCC WAL PUT record");
+        out->value = std::make_shared<const std::vector<std::uint8_t>>(std::move(value));
+    } else if (!decode_wal_del(body, &out->key)) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Corrupt MVCC WAL DELETE record");
+    }
+    return Status::Ok();
+}
+
 // The key for the log of this run of the server, from the key of the database and a
 // random number that each transaction names in its first record
 Status MvccStore::derive_log_key(LogKey *key) const {
@@ -724,7 +783,7 @@ Status MvccStore::derive_log_key(LogKey *key) const {
 
 // One transaction can need several batches. Only the last one has the COMMIT, and a
 // transaction without it does not count when the log is read again.
-Status MvccStore::append_to_log(WalEngine &wal, const MvccTransaction &tx, std::uint64_t *out_lsn) {
+Status MvccStore::append_to_log(WalEngine &wal, std::uint64_t tx_id, const LogEntry &entry, bool sync, Place *out_place) {
     std::vector<std::uint8_t> begin;
     if (log_key_) {
         PageKey newest;
@@ -749,10 +808,16 @@ Status MvccStore::append_to_log(WalEngine &wal, const MvccTransaction &tx, std::
     const std::size_t limit = wal.max_batch_bytes();
     std::vector<WalRecordInput> batch;
     std::size_t bytes = 0;
+    out_place->first = 0U;
+    const auto write = [&](bool synced) {
+        const Status st = wal.append_batch(batch, &out_place->last, synced);
+        if (out_place->first == 0U) out_place->first = out_place->last + 1U - batch.size();
+        return st;
+    };
     const auto add = [&](WalRecordInput &&record) {
         const std::size_t size = kRecordOverhead + record.body.size();
         if (!batch.empty() && bytes + size > limit) {
-            const Status st = wal.append_batch(batch, out_lsn);
+            const Status st = write(sync);
             if (!st.ok()) return st;
             batch.clear();
             bytes = 0;
@@ -762,28 +827,29 @@ Status MvccStore::append_to_log(WalEngine &wal, const MvccTransaction &tx, std::
         batch.push_back(std::move(record));
         return Status::Ok();
     };
-    batch.reserve(std::min<std::size_t>(tx.write_set_.size(), 100000U) + 2U);
-    Status st = add({WalRecordType::BEGIN, tx.tx_id_, 0U, std::move(begin)});
+    batch.reserve(std::min<std::size_t>(entry.writes.size(), 100000U) + 2U);
+    Status st = add({WalRecordType::BEGIN, tx_id, 0U, std::move(begin)});
     std::uint32_t number = 0;
-    for (const auto &[key, write] : tx.write_set_) {
+    for (const auto &change : entry.writes) {
         if (!st.ok()) return st;
-        const auto type = write.deleted ? WalRecordType::DELETE_KEY : WalRecordType::PUT;
-        auto body = write.deleted ? encode_wal_del(key) : encode_wal_put(key, write.value);
+        const auto type = change.value ? WalRecordType::PUT : WalRecordType::DELETE_KEY;
+        auto body = change.value ? encode_wal_put(change.key, *change.value) : encode_wal_del(change.key);
         if (log_key_) {
-            st = seal_log_body(log_session_.key, type, tx.tx_id_, number, true, &body);
+            st = seal_log_body(log_session_.key, type, tx_id, number, true, &body);
             if (!st.ok()) return st;
         }
         ++number;
-        st = add({type, tx.tx_id_, 0U, std::move(body)});
+        st = add({type, tx_id, 0U, std::move(body)});
     }
-    if (st.ok()) st = add({WalRecordType::COMMIT, tx.tx_id_, 0U, encode_commit_time()});
-    return st.ok() ? wal.append_batch(batch, out_lsn) : st;
+    if (st.ok()) st = add({WalRecordType::COMMIT, tx_id, 0U, encode_commit(entry)});
+    return st.ok() ? write(sync) : st;
 }
 
 Status MvccStore::append(MvccTransaction &tx, std::string_view prefix, std::vector<std::uint8_t> value) {
     if (!tx.active_ || tx.store_ != this || prefix.empty() || tx.appended_.size() >= 9'999'999'999U) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::append arguments");
     }
+    if (const Status st = refuse_write(tx); !st.ok()) return st;
     tx.appended_.push_back({std::string(prefix), std::move(value)});
     return Status::Ok();
 }
@@ -815,57 +881,83 @@ Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
     }
 
     WalEngine *wal_ptr = nullptr;
+    CommonLog *common = nullptr;
     {
         std::lock_guard<TurnMutex> lk(mu_);
         wal_ptr = wal_;
+        common = common_;
     }
+    const auto give_up = [&](Status st) {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        release_tx_locked(tx);
+        return st;
+    };
 
     // Serialize WAL append + in-memory version apply in exact WAL LSN order via commit_order_mu_,
     // while keeping mu_ unlocked during WAL fsync so concurrent readers never block.
     std::unique_lock<std::mutex> commit_lk(commit_order_mu_, std::defer_lock);
-    std::uint64_t wal_lsn = 0;
     if (wal_ptr != nullptr || !tx.appended_.empty()) commit_lk.lock();
 
-    if (!tx.appended_.empty()) {
-        const std::uint64_t next = committed_ts() + 1U; // Only a commit changes it, and this is the next one.
-        std::uint64_t number = 0;
-        for (auto &item : tx.appended_) tx.write_set_[appended_key(item.prefix, next, number++)] = {false, std::move(item.value)};
-        tx.appended_.clear();
+    auto entry = std::make_shared<LogEntry>();
+    if (common != nullptr) {
+        // Below commit_order_mu_, so that no entry of an older term follows one of a newer one
+        const auto st = refuse_write(tx);
+        if (!st.ok()) {
+            commit_lk.unlock();
+            return give_up(st);
+        }
+        entry->term = tx.term_;
+    }
+    // Only a commit changes it, and this is the next one.
+    entry->index = (common != nullptr ? last_index() : committed_ts()) + 1U;
+    std::uint64_t number = 0;
+    for (auto &item : tx.appended_) tx.write_set_[appended_key(item.prefix, entry->index, number++)] = {false, std::move(item.value)};
+    tx.appended_.clear();
+    entry->time_us = now_us();
+    entry->writes.reserve(tx.write_set_.size());
+    for (auto &[key, write] : tx.write_set_) {
+        entry->writes.push_back({key, write.deleted ? nullptr : std::make_shared<const std::vector<std::uint8_t>>(std::move(write.value))});
     }
 
+    Place place;
     if (wal_ptr != nullptr) {
-        Status wst = append_to_log(*wal_ptr, tx, &wal_lsn);
+        Status wst = append_to_log(*wal_ptr, tx.tx_id_, *entry, true, &place);
         if (!wst.ok()) {
             commit_lk.unlock();
-            std::lock_guard<TurnMutex> lk(mu_);
-            release_tx_locked(tx);
             if (wst.code == UGARIT_ERR_POISONED && wst.detail == StatusDetail::NONE) {
                 wst.detail = StatusDetail::OUTCOME_UNKNOWN;
             }
-            return wst;
+            return give_up(std::move(wst));
         }
     }
 
+    if (common != nullptr) {
+        const auto term = entry->term;
+        const auto index = entry->index;
+        const auto waiter = std::make_shared<Waiter>();
+        {
+            const std::lock_guard<TurnMutex> lk(mu_);
+            push_slot_locked({std::move(entry), place, std::move(tx.guarded_keys_), waiter});
+        }
+        commit_lk.unlock();
+        common->appended(term, index);
+        const Status st = give_up(wait_for_majority(*common, term, *waiter)); // The locks end after the entry is applied.
+        if (st.ok() && out_commit_ts != nullptr) *out_commit_ts = index;
+        return st;
+    }
+
     std::lock_guard<TurnMutex> lk(mu_);
-    const std::uint64_t commit_ts = ++committed_ts_;
-    if (wal_lsn > applied_wal_lsn_) {
-        applied_wal_lsn_ = wal_lsn;
-    }
-    // A schema writer whose snapshot missed a guarded commit could otherwise
-    // backfill an incomplete index or miss a row when dropping the table.
-    for (const auto &key : tx.guarded_keys_) {
-        index_[key].latest_guarded_write_ts = commit_ts;
-    }
-    for (auto &[k, pw] : tx.write_set_) {
-        add_version_locked(k, commit_ts, pw.deleted ? nullptr : std::make_shared<const std::vector<std::uint8_t>>(std::move(pw.value)));
-    }
+    Slot slot{std::move(entry), place, std::move(tx.guarded_keys_), nullptr};
+    // Without commit_order_mu_, when there is no log
+    if (wal_ptr == nullptr) std::const_pointer_cast<LogEntry>(slot.entry)->index = committed_ts_ + 1U;
+    apply_slot_locked(slot);
     release_tx_locked(tx);
 
     if (auto_prune_threshold_ > 0U && obsolete_index_.size() >= auto_prune_threshold_) {
         prune_locked(kAutoPruneBatch, nullptr);
     }
 
-    if (out_commit_ts != nullptr) *out_commit_ts = commit_ts;
+    if (out_commit_ts != nullptr) *out_commit_ts = committed_ts_;
     return Status::Ok();
 }
 
@@ -884,88 +976,70 @@ Status MvccStore::prune(std::size_t max_entries, MvccPruneStats *out_stats) {
     return Status::Ok();
 }
 
-Status MvccStore::replay_wal_records(const std::vector<WalRecord> &records) {
+Status MvccStore::replay_wal_records(const std::vector<WalRecord> &records, bool keep_tail) {
     struct TxAcc {
-        bool has_begin = false;
-        bool has_commit = false;
-        std::uint64_t commit_lsn = 0;
+        std::uint64_t begin_lsn = 0;
         std::vector<std::uint8_t> begin;
         std::vector<const WalRecord *> ops;
     };
-    std::map<std::uint64_t, TxAcc> tx_map;
-    std::vector<std::uint64_t> commit_order;
-
-    std::uint64_t last_tx_id = 0;
-    for (const auto &r : records) {
-        last_tx_id = std::max(last_tx_id, r.tx_id);
-        if (r.type == WalRecordType::BEGIN) {
-            tx_map[r.tx_id].has_begin = true;
-            tx_map[r.tx_id].begin = r.body;
-        } else if (r.type == WalRecordType::PUT || r.type == WalRecordType::DELETE_KEY) {
-            tx_map[r.tx_id].ops.push_back(&r);
-        } else if (r.type == WalRecordType::COMMIT) {
-            auto &acc = tx_map[r.tx_id];
-            acc.commit_lsn = std::max<std::uint64_t>(acc.commit_lsn, r.lsn);
-            if (!acc.has_commit) {
-                acc.has_commit = true;
-                commit_order.push_back(r.tx_id);
-            }
-        }
-    }
+    std::map<std::uint64_t, TxAcc> open;
 
     std::lock_guard<TurnMutex> lk(mu_);
     if (!active_snapshots_.empty()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "WAL replay requires no active transactions");
     }
-    // Also after transactions that never finished
-    next_tx_id_ = std::max<std::uint64_t>(next_tx_id_, last_tx_id + std::uint64_t{1});
+    reset_log_locked();
+    const auto apply_all = [&] {
+        for (auto &slot : slots_) {
+            if (slot.entry->index > committed_ts_) apply_slot_locked(slot);
+        }
+        reset_log_locked();
+    };
     LogKey log_key;
-    for (std::uint64_t tid : commit_order) {
-        const auto &acc = tx_map[tid];
-        if (!acc.has_begin && acc.ops.empty()) continue;
-        const std::uint64_t cts = ++committed_ts_;
-        applied_wal_lsn_ = std::max<std::uint64_t>(applied_wal_lsn_, acc.commit_lsn);
-
+    for (const auto &r : records) {
+        // Also after transactions that never finished
+        next_tx_id_ = std::max<std::uint64_t>(next_tx_id_, r.tx_id + std::uint64_t{1});
+        if (r.type == WalRecordType::BEGIN) {
+            open[r.tx_id] = {r.lsn, r.body, {}};
+        } else if (r.type == WalRecordType::PUT || r.type == WalRecordType::DELETE_KEY) {
+            open[r.tx_id].ops.push_back(&r);
+        }
+        if (r.type != WalRecordType::COMMIT) continue;
+        const auto acc = std::move(open[r.tx_id]);
+        open.erase(r.tx_id);
+        if (acc.begin_lsn == 0U && acc.ops.empty()) continue;
+        auto entry = std::make_shared<LogEntry>();
         const bool sealed = !acc.begin.empty();
         if (sealed) {
-            if (acc.begin.size() != 20U || !log_key_) {
-                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Corrupt MVCC WAL BEGIN record");
-            }
-            const std::uint32_t id = read_le32(acc.begin.data());
-            if (id != log_key.id || !std::equal(log_key.salt.begin(), log_key.salt.end(), acc.begin.begin() + 4)) {
-                log_key.id = id;
-                std::copy(acc.begin.begin() + 4, acc.begin.end(), log_key.salt.begin());
-                const Status st = derive_log_key(&log_key);
-                if (!st.ok()) return st;
-            }
+            const Status st = open_log_key(acc.begin, &log_key);
+            if (!st.ok()) return st;
         }
         std::uint32_t number = 0;
         for (const WalRecord *op : acc.ops) {
-            std::vector<std::uint8_t> opened;
-            if (sealed) {
-                opened = op->body;
-                const Status st = seal_log_body(log_key.key, op->type, tid, number, false, &opened);
-                if (!st.ok()) return st;
-            }
-            ++number;
-            const auto &body = sealed ? opened : op->body;
-            std::string key;
-            PageValue value;
-            if (op->type == WalRecordType::PUT) {
-                std::vector<std::uint8_t> val;
-                if (!decode_wal_put(body, &key, &val)) {
-                    return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                         "Corrupt MVCC WAL PUT record");
-                }
-                value = std::make_shared<const std::vector<std::uint8_t>>(std::move(val));
-            } else if (!decode_wal_del(body, &key)) {
-                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                     "Corrupt MVCC WAL DELETE record");
-            }
-            add_version_locked(key, cts, std::move(value));
+            entry->writes.emplace_back();
+            const Status st = read_write(*op, sealed ? &log_key : nullptr, number++, &entry->writes.back());
+            if (!st.ok()) return st;
         }
+        if (r.body.size() >= 8U) entry->time_us = read_le64(r.body.data());
+        Slot slot{entry, {acc.begin_lsn, r.lsn}, {}, nullptr};
+        if (r.body.size() != 24U) {
+            // Written while there was no cluster, so everything before it was applied.
+            apply_all();
+            entry->index = committed_ts_ + 1U;
+            entry->term = 0U;
+            apply_slot_locked(slot);
+            reset_log_locked();
+            continue;
+        }
+        entry->term = read_le64(r.body.data() + 8U);
+        entry->index = read_le64(r.body.data() + 16U);
+        if (entry->index <= committed_ts_ || entry->index > last_index_ + 1U) return corrupt_log("a transaction is missing");
+        // A new main server replaced what no majority had.
+        cut_log_locked(entry->index);
+        push_slot_locked(std::move(slot));
     }
     ugarit_crypto_cleanse(log_key.key.data(), log_key.key.size());
+    if (!keep_tail) apply_all();
     return Status::Ok();
 }
 
@@ -1100,7 +1174,9 @@ Status MvccStore::attach_pages(std::shared_ptr<PageStore> pages, const PageCheck
         version_bytes_ = 0;
         committed_ts_ = checkpoint->snapshot_ts;
         applied_wal_lsn_ = checkpoint->wal_lsn;
+        applied_term_ = checkpoint->term;
     }
+    reset_log_locked();
     trimmed_to_ = checkpoint != nullptr ? checkpoint->snapshot_ts : 0U;
     base_ = std::make_shared<const Base>(Base{std::move(pages), std::move(root), trimmed_to_});
     return Status::Ok();
@@ -1116,6 +1192,7 @@ Status MvccStore::write_pages(PageCheckpoint *out_checkpoint, PageRewrite rewrit
         base = base_;
         next.snapshot_ts = committed_ts_;
         next.wal_lsn = applied_wal_lsn_;
+        next.term = applied_term_;
         active_snapshots_.insert(next.snapshot_ts); // Keeps the versions that are written now
     }
     std::vector<PageStore::Change> part;
@@ -1172,11 +1249,21 @@ void MvccStore::publish_pages(const PageCheckpoint &checkpoint) {
 }
 
 Status MvccStore::advance_log() {
-    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    std::unique_lock<std::mutex> order(commit_order_mu_);
     WalEngine *wal = nullptr;
-    {
-        const std::lock_guard<TurnMutex> lk(mu_);
-        wal = wal_;
+    for (int i = 0;; ++i) {
+        {
+            const std::lock_guard<TurnMutex> lk(mu_);
+            wal = wal_;
+            // A checkpoint at the new position must not leave out entries before it.
+            if (common_ == nullptr || last_index_ == committed_ts_) break;
+        }
+        if (i == 1000) {
+            return Status::Error(UGARIT_ERR_WRITE_BUSY, StatusDetail::NONE, "The other servers of the cluster have not confirmed the last transactions yet");
+        }
+        order.unlock(); // New entries may be what the others wait for.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        order.lock();
     }
     if (wal == nullptr) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The store has no log");
     std::uint64_t lsn = 0;
@@ -1185,6 +1272,471 @@ Status MvccStore::advance_log() {
     const std::lock_guard<TurnMutex> lk(mu_);
     applied_wal_lsn_ = std::max(applied_wal_lsn_, lsn);
     return st;
+}
+
+// ---- The common log of a cluster ---------------------------------------------
+
+std::size_t LogEntry::bytes() const {
+    std::size_t out = kVersionOverhead;
+    for (const auto &write : writes) out += kVersionOverhead + write.key.size() + (write.value ? write.value->size() : 0U);
+    return out;
+}
+
+std::vector<std::uint8_t> LogEntry::encode() const {
+    std::vector<std::uint8_t> out;
+    std::size_t size = 32U;
+    for (const auto &write : writes) size += 9U + write.key.size() + (write.value ? write.value->size() : 0U);
+    out.reserve(size);
+    append_le64(out, index);
+    append_le64(out, term);
+    append_le64(out, time_us);
+    append_le64(out, writes.size());
+    for (const auto &write : writes) {
+        out.push_back(write.value ? 1U : 0U);
+        append_le32(out, static_cast<std::uint32_t>(write.key.size()));
+        out.insert(out.end(), write.key.begin(), write.key.end());
+        if (!write.value) continue;
+        append_le32(out, static_cast<std::uint32_t>(write.value->size()));
+        out.insert(out.end(), write.value->begin(), write.value->end());
+    }
+    return out;
+}
+
+Status LogEntry::decode(const std::uint8_t *data, std::size_t size, LogEntry *out) {
+    const auto wrong = [] { return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "An entry of the common log is damaged"); };
+    if (size < 32U) return wrong();
+    out->index = read_le64(data);
+    out->term = read_le64(data + 8U);
+    out->time_us = read_le64(data + 16U);
+    const std::uint64_t count = read_le64(data + 24U);
+    std::size_t at = 32U;
+    if (count > (size - at) / 5U) return wrong();
+    out->writes.clear();
+    out->writes.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t i = 0; i < count; ++i) {
+        if (size - at < 5U || data[at] > 1U) return wrong();
+        const bool has_value = data[at] == 1U;
+        const std::size_t key = read_le32(data + at + 1U);
+        at += 5U;
+        if (size - at < key || key == 0U) return wrong();
+        LogWrite write{std::string(reinterpret_cast<const char *>(data + at), key), nullptr};
+        at += key;
+        if (has_value) {
+            if (size - at < 4U) return wrong();
+            const std::size_t bytes = read_le32(data + at);
+            at += 4U;
+            if (size - at < bytes) return wrong();
+            write.value = std::make_shared<const std::vector<std::uint8_t>>(data + at, data + at + bytes);
+            at += bytes;
+        }
+        if (!out->writes.empty() && out->writes.back().key >= write.key) return wrong();
+        out->writes.push_back(std::move(write));
+    }
+    return at == size ? Status::Ok() : wrong();
+}
+
+void MvccStore::Waiter::set(State next) {
+    {
+        const std::lock_guard<std::mutex> lk(mu);
+        if (state != State::Waits) return;
+        state = next;
+    }
+    changed.notify_all();
+}
+
+Status MvccStore::refuse_write(const MvccTransaction &tx) const {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    if (common_ == nullptr) return Status::Ok();
+    const auto term = common_->writable_term();
+    if (term != 0U && term == tx.term_ && term >= terms_.back().second) return Status::Ok();
+    return Status::Error(UGARIT_ERR_READ_ONLY, StatusDetail::NONE,
+                         tx.term_ != 0U ? "The main server of the cluster has changed, so the transaction was rolled back"
+                                        : "This server of the cluster can only be read, because it is not the main server");
+}
+
+Status MvccStore::wait_for_majority(const CommonLog &log, std::uint64_t term, Waiter &waiter) {
+    using Clock = std::chrono::steady_clock;
+    constexpr auto patience = std::chrono::seconds(5); // For the next main server, when this one is it no more
+    auto until = Clock::now() + patience;
+    std::unique_lock<std::mutex> lk(waiter.mu);
+    while (!waiter.changed.wait_for(lk, std::chrono::milliseconds(50), [&] { return waiter.state != Waiter::State::Waits; })) {
+        if (log.writable_term() == term) until = Clock::now() + patience;
+        else if (Clock::now() >= until) break;
+    }
+    if (waiter.state == Waiter::State::Applied) return Status::Ok();
+    if (waiter.state == Waiter::State::Lost) {
+        return Status::Error(UGARIT_ERR_READ_ONLY, StatusDetail::NONE, "The main server of the cluster has changed, so the transaction was rolled back");
+    }
+    return Status::Error(UGARIT_ERR_READ_ONLY, StatusDetail::OUTCOME_UNKNOWN,
+                         "The main server of the cluster has lost the others. The transaction may be saved or not");
+}
+
+void MvccStore::reset_log_locked() {
+    for (auto &slot : slots_) {
+        if (slot.waiter) slot.waiter->set(Waiter::State::Unknown);
+    }
+    slots_.clear();
+    slot_bytes_ = 0U;
+    marks_.clear();
+    last_index_ = committed_ts_;
+    terms_ = {{committed_ts_, applied_term_}};
+}
+
+// Some positions are enough, because a reader goes on from one to the entry it wants.
+void MvccStore::add_place(std::uint64_t index, std::uint64_t term, std::uint64_t lsn, Terms *terms, Marks *marks) {
+    constexpr std::uint64_t kMarkRecords = 4096U;
+    if (terms->empty() || terms->back().second != term) terms->emplace_back(index, term);
+    if (lsn != 0U && (marks->empty() || lsn >= marks->back().second + kMarkRecords)) marks->emplace_back(index, lsn);
+}
+
+void MvccStore::cut_places(std::uint64_t from, Terms *terms, Marks *marks) {
+    while (terms->size() > 1U && terms->back().first >= from) terms->pop_back();
+    while (!marks->empty() && marks->back().first >= from) marks->pop_back();
+}
+
+void MvccStore::push_slot_locked(Slot &&slot) {
+    const auto &entry = *slot.entry;
+    last_index_ = entry.index;
+    add_place(entry.index, entry.term, slot.place.first, &terms_, &marks_);
+    slot_bytes_ += entry.bytes();
+    slots_.push_back(std::move(slot));
+}
+
+void MvccStore::cut_log_locked(std::uint64_t from) {
+    if (from > last_index_) return;
+    while (!slots_.empty() && slots_.back().entry->index >= from) {
+        slot_bytes_ -= slots_.back().entry->bytes();
+        if (slots_.back().waiter) slots_.back().waiter->set(Waiter::State::Lost);
+        slots_.pop_back();
+    }
+    cut_places(from, &terms_, &marks_);
+    last_index_ = from - 1U;
+}
+
+void MvccStore::apply_slot_locked(Slot &slot) {
+    const auto &entry = *slot.entry;
+    // A schema writer whose snapshot missed a guarded commit could otherwise
+    // backfill an incomplete index or miss a row when dropping the table.
+    for (const auto &key : slot.guards) index_[key].latest_guarded_write_ts = entry.index;
+    for (const auto &write : entry.writes) add_version_locked(write.key, entry.index, write.value);
+    committed_ts_ = entry.index;
+    if (entry.term != 0U) applied_term_ = entry.term;
+    applied_wal_lsn_ = std::max(applied_wal_lsn_, slot.place.last);
+    slot.guards.clear();
+    if (slot.waiter) slot.waiter->set(Waiter::State::Applied);
+}
+
+// Applied entries leave memory when there are too many. The files still have them.
+void MvccStore::forget_slots_locked() {
+    while (slot_bytes_ > max_slot_bytes_ && !slots_.empty() && slots_.front().entry->index <= committed_ts_) {
+        slot_bytes_ -= slots_.front().entry->bytes();
+        slots_.pop_front();
+    }
+}
+
+void MvccStore::join_log(CommonLog *log, std::size_t memory_bytes) {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    const std::lock_guard<TurnMutex> lk(mu_);
+    if (log == nullptr || slots_.empty()) reset_log_locked();
+    common_ = log;
+    max_slot_bytes_ = memory_bytes;
+}
+
+Status MvccStore::read_history() {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    WalEngine *wal = nullptr;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        wal = wal_;
+    }
+    if (wal == nullptr) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The store has no log");
+    std::uint64_t first = 0, last = 0, begin_tx = 0, begin_lsn = 0;
+    decltype(terms_) terms;
+    decltype(marks_) marks;
+    const auto forget = [&] {
+        first = last = 0U;
+        terms.clear();
+        marks.clear();
+    };
+    for (const auto start : wal->segment_starts()) {
+        WalReader reader(*wal, start);
+        std::vector<WalRecord> records;
+        Status st = reader.next(&records);
+        for (; st.ok() && !records.empty(); st = reader.next(&records)) {
+            for (const auto &r : records) {
+                if (r.type == WalRecordType::BEGIN) {
+                    begin_tx = r.tx_id;
+                    begin_lsn = r.lsn;
+                }
+                if (r.type != WalRecordType::COMMIT) continue;
+                if (r.body.size() != 24U || begin_lsn == 0U || begin_tx != r.tx_id) {
+                    forget();
+                    continue;
+                }
+                const auto term = read_le64(r.body.data() + 8U), index = read_le64(r.body.data() + 16U);
+                if (first == 0U || index <= first || index > last + 1U) {
+                    forget();
+                    first = index;
+                }
+                cut_places(index, &terms, &marks);
+                add_place(index, term, begin_lsn, &terms, &marks);
+                last = index;
+            }
+        }
+        if (st.ok()) break;
+        if (st.code != UGARIT_ERR_NOT_FOUND) return st;
+        forget(); // Files before this one were removed.
+        begin_lsn = 0U;
+    }
+    const std::lock_guard<TurnMutex> lk(mu_);
+    if (last != last_index_ || first > committed_ts_ || terms.empty() || terms.back().second != terms_.back().second) return Status::Ok();
+    terms_ = std::move(terms);
+    marks_ = std::move(marks);
+    return Status::Ok();
+}
+
+void MvccStore::abandon_waiting() {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    for (auto &slot : slots_) {
+        if (slot.waiter) slot.waiter->set(Waiter::State::Unknown);
+    }
+}
+
+Status MvccStore::propose(std::uint64_t term, std::vector<LogWrite> writes, std::uint64_t *out_index) {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    auto entry = std::make_shared<LogEntry>();
+    std::uint64_t tx_id = 0;
+    WalEngine *wal = nullptr;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        if (common_ == nullptr || wal_ == nullptr || term < terms_.back().second) {
+            return Status::Error(UGARIT_ERR_READ_ONLY, StatusDetail::NONE, "Another server has become the main server");
+        }
+        wal = wal_;
+        entry->index = last_index_ + 1U;
+        tx_id = next_tx_id_++;
+    }
+    entry->term = term;
+    entry->time_us = now_us();
+    entry->writes = std::move(writes);
+    Place place;
+    const Status st = append_to_log(*wal, tx_id, *entry, true, &place);
+    if (!st.ok()) return st;
+    *out_index = entry->index;
+    const std::lock_guard<TurnMutex> lk(mu_);
+    push_slot_locked({std::move(entry), place, {}, nullptr});
+    return st;
+}
+
+Status MvccStore::append_entries(const std::vector<LogEntryPtr> &entries) {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    std::vector<Slot> added;
+    std::vector<std::uint64_t> tx_ids;
+    WalEngine *wal = nullptr;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        wal = wal_;
+        if (common_ == nullptr || wal == nullptr) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The store has no common log");
+        for (const auto &entry : entries) {
+            if (added.empty() && entry->index <= last_index_) {
+                const auto own = term_at_locked(entry->index);
+                if (own == entry->term || (!own && entry->index <= committed_ts_)) continue;
+                if (entry->index <= committed_ts_) {
+                    return Status::Error(UGARIT_ERR_STALE_GENERATION, StatusDetail::NONE, "This server has transactions that the cluster does not have");
+                }
+                cut_log_locked(entry->index);
+            }
+            const auto before = added.empty() ? last_index_ : added.back().entry->index;
+            if (entry->index != before + 1U || entry->term == 0U) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The entries do not follow each other");
+            added.push_back({entry, {}, {}, nullptr});
+            tx_ids.push_back(next_tx_id_++);
+        }
+    }
+    for (std::size_t i = 0; i < added.size(); ++i) {
+        const Status st = append_to_log(*wal, tx_ids[i], *added[i].entry, false, &added[i].place);
+        if (!st.ok()) return st;
+    }
+    if (!added.empty()) {
+        const Status st = wal->sync();
+        if (!st.ok()) return st;
+    }
+    const std::lock_guard<TurnMutex> lk(mu_);
+    for (auto &slot : added) push_slot_locked(std::move(slot));
+    return Status::Ok();
+}
+
+void MvccStore::apply(std::uint64_t index, const std::function<void(const LogEntry &, bool applied)> &watch) {
+    for (;;) {
+        LogEntryPtr entry;
+        {
+            const std::lock_guard<TurnMutex> lk(mu_);
+            if (committed_ts_ >= index || committed_ts_ >= last_index_) return;
+            entry = slots_[static_cast<std::size_t>(committed_ts_ + 1U - slots_.front().entry->index)].entry;
+        }
+        // Only this function applies entries, and nothing up to index is ever replaced.
+        if (watch) watch(*entry, false);
+        {
+            const std::lock_guard<TurnMutex> lk(mu_);
+            apply_slot_locked(slots_[static_cast<std::size_t>(entry->index - slots_.front().entry->index)]);
+            forget_slots_locked();
+            if (auto_prune_threshold_ > 0U && obsolete_index_.size() >= auto_prune_threshold_) prune_locked(kAutoPruneBatch, nullptr);
+        }
+        if (watch) watch(*entry, true);
+    }
+}
+
+std::uint64_t MvccStore::last_index() const {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    return last_index_;
+}
+
+std::optional<std::uint64_t> MvccStore::term_at_locked(std::uint64_t index) const {
+    if (index < terms_.front().first || index > last_index_) return std::nullopt;
+    const auto it = std::upper_bound(terms_.begin(), terms_.end(), index, [](std::uint64_t i, const auto &t) { return i < t.first; });
+    return std::prev(it)->second;
+}
+
+std::optional<std::uint64_t> MvccStore::term_at(std::uint64_t index) const {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    return term_at_locked(index);
+}
+
+std::uint64_t MvccStore::before_term_of(std::uint64_t index) const {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    index = std::min(index, last_index_);
+    const auto it = std::upper_bound(terms_.begin(), terms_.end(), index, [](std::uint64_t i, const auto &t) { return i < t.first; });
+    if (it == terms_.begin()) return 0U;
+    const auto first = std::prev(it)->first;
+    return std::max(first == 0U ? 0U : first - 1U, std::min(committed_ts_, index));
+}
+
+Status MvccStore::newest(std::string_view key, PageValue *out_value) const {
+    std::shared_ptr<const Base> base;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        for (auto slot = slots_.rbegin(); slot != slots_.rend() && slot->entry->index > committed_ts_; ++slot) {
+            const auto &writes = slot->entry->writes;
+            const auto it = std::lower_bound(writes.begin(), writes.end(), key, [](const LogWrite &w, std::string_view k) { return w.key < k; });
+            if (it == writes.end() || it->key != key) continue;
+            *out_value = it->value;
+            return Status::Ok();
+        }
+        const auto it = index_.find(key);
+        const Version *visible = it == index_.end() ? nullptr : find_visible_version(it->second, committed_ts_);
+        if (visible != nullptr || !base_) {
+            *out_value = visible != nullptr ? visible->value : nullptr;
+            return Status::Ok();
+        }
+        base = base_;
+    }
+    return base->pages->get(base->root, key, out_value);
+}
+
+std::vector<LogEntryPtr> MvccStore::entries(std::uint64_t from, std::uint64_t to, std::size_t bytes) const {
+    std::vector<LogEntryPtr> out;
+    const std::lock_guard<TurnMutex> lk(mu_);
+    if (slots_.empty() || from < slots_.front().entry->index) return out;
+    std::size_t sum = 0;
+    for (auto i = static_cast<std::size_t>(from - slots_.front().entry->index); i < slots_.size() && slots_[i].entry->index <= to && (out.empty() || sum < bytes); ++i) {
+        out.push_back(slots_[i].entry);
+        sum += slots_[i].entry->bytes();
+    }
+    return out;
+}
+
+std::uint64_t MvccStore::log_position(std::uint64_t index) const {
+    const std::lock_guard<TurnMutex> lk(mu_);
+    const auto it = std::upper_bound(marks_.begin(), marks_.end(), index, [](std::uint64_t i, const auto &m) { return i < m.first; });
+    return it == marks_.begin() || index > last_index_ ? 0U : std::prev(it)->second;
+}
+
+Status MvccStore::write_copy(const PageStore::ChangeSource &rows, PageCheckpoint *out_copy) {
+    const auto store = pages();
+    if (!store) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The store has no pages");
+    return store->write(rows, &out_copy->root, PageRewrite::Replace);
+}
+
+Status MvccStore::place_copy(std::uint64_t index, std::uint64_t term, PageCheckpoint *copy) {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    WalEngine *wal = nullptr;
+    {
+        const std::lock_guard<TurnMutex> lk(mu_);
+        wal = wal_;
+    }
+    if (wal == nullptr) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "The store has no log");
+    copy->snapshot_ts = index;
+    copy->term = term;
+    return wal->append_batch({{WalRecordType::CHECKPOINT_MARKER, 0U, 0U, {}}}, &copy->wal_lsn);
+}
+
+void MvccStore::install_copy(const PageCheckpoint &copy) {
+    const std::lock_guard<std::mutex> order(commit_order_mu_);
+    const auto store = pages();
+    if (!store) return;
+    store->publish(copy.root);
+    const std::lock_guard<TurnMutex> lk(mu_);
+    ++copies_;
+    index_.clear();
+    obsolete_index_.clear();
+    version_bytes_ = 0U;
+    active_snapshots_.clear();
+    active_bases_.clear();
+    base_ = std::make_shared<const Base>(Base{store, store->root(), copy.snapshot_ts});
+    trimmed_to_ = copy.snapshot_ts;
+    trim_to_ = 0U;
+    committed_ts_ = copy.snapshot_ts;
+    applied_term_ = copy.term;
+    applied_wal_lsn_ = copy.wal_lsn;
+    reset_log_locked();
+}
+
+LogReader::LogReader(MvccStore &store, WalEngine &wal, std::uint64_t from) : store_(store), next_(from) {
+    if (const auto position = store.log_position(from); position != 0U) wal_.emplace(wal, position);
+}
+
+LogReader::~LogReader() { ugarit_crypto_cleanse(key_.key.data(), key_.key.size()); }
+
+Status LogReader::read(std::uint64_t to, std::size_t bytes, std::vector<LogEntryPtr> *out_entries) {
+    out_entries->clear();
+    if (!wal_) return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "The log does not go back so far");
+    std::size_t sum = 0;
+    while (next_ <= to && (out_entries->empty() || sum < bytes)) {
+        if (records_.empty()) {
+            std::vector<WalRecord> more;
+            const Status st = wal_->next(&more);
+            if (!st.ok()) return st;
+            if (more.empty()) return out_entries->empty() ? corrupt_log("an entry is missing") : Status::Ok();
+            records_.assign(std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+        }
+        const WalRecord record = std::move(records_.front());
+        records_.pop_front();
+        if (record.type == WalRecordType::BEGIN) {
+            open_ = std::make_shared<LogEntry>();
+            open_tx_ = record.tx_id;
+            number_ = 0U;
+            const Status st = store_.open_log_key(record.body, &key_);
+            if (!st.ok()) return st;
+        } else if (!open_ || record.tx_id != open_tx_) {
+            continue;
+        } else if (record.type == WalRecordType::PUT || record.type == WalRecordType::DELETE_KEY) {
+            open_->writes.emplace_back();
+            const Status st = MvccStore::read_write(record, &key_, number_++, &open_->writes.back());
+            if (!st.ok()) return st;
+        } else if (record.type == WalRecordType::COMMIT) {
+            const auto entry = std::exchange(open_, nullptr);
+            if (record.body.size() != 24U) return corrupt_log("an entry has no index");
+            entry->time_us = read_le64(record.body.data());
+            entry->term = read_le64(record.body.data() + 8U);
+            entry->index = read_le64(record.body.data() + 16U);
+            // Another one took the place of an entry that has a different term now.
+            if (entry->index < next_ || store_.term_at(entry->index) != entry->term) continue;
+            if (entry->index != next_) return corrupt_log("an entry is missing");
+            ++next_;
+            sum += entry->bytes();
+            out_entries->push_back(entry);
+        }
+    }
+    return Status::Ok();
 }
 
 std::shared_ptr<PageStore> MvccStore::pages() const {

@@ -114,7 +114,11 @@ public:
 
     [[nodiscard]] Status append_batch(
         const std::vector<WalRecordInput> &records,
-        std::uint64_t *out_last_lsn = nullptr);
+        std::uint64_t *out_last_lsn = nullptr,
+        bool sync = true); // Without it nothing is certain before sync() or a later batch.
+    [[nodiscard]] Status sync();
+    // The first positions of all files that may still be there, oldest first
+    [[nodiscard]] std::vector<std::uint64_t> segment_starts() const;
 
     [[nodiscard]] Status write_attestation_batch();
     [[nodiscard]] Status rotate_active_key(std::uint32_t *out_new_key_id = nullptr);
@@ -143,6 +147,7 @@ private:
         std::uint64_t seg_num,
         std::uint64_t base_lsn,
         bool create_new);
+    [[nodiscard]] Status sync_locked();
     [[nodiscard]] Status write_attestation_batch_locked();
     [[nodiscard]] Status seal_active_segment_locked();
     void reset_seg_sha_locked();
@@ -162,9 +167,30 @@ private:
     std::uint64_t active_seg_size_ = 0;
     std::uint64_t total_wal_bytes_ = 0;
     std::uint64_t last_lsn_ = 0;
+    std::uint64_t synced_lsn_ = 0;
+    std::uint64_t unsynced_bytes_ = 0;
     std::uint64_t next_slot_seq_ = 2;
     bool open_ = false;
     bool poisoned_ = false;
+
+    friend class WalReader;
+};
+
+// Reads the log from a position on, while it grows. For what is not in memory any more.
+class WalReader {
+public:
+    WalReader(WalEngine &wal, std::uint64_t from_lsn) : wal_(wal), next_lsn_(from_lsn) {}
+
+    // The records of the next batch, or none at the end. NOT_FOUND: the file with this
+    // position is gone.
+    [[nodiscard]] Status next(std::vector<WalRecord> *out_records);
+
+private:
+    WalEngine &wal_;
+    std::uint64_t next_lsn_;
+    std::uint64_t segment_ = 0;
+    std::uint64_t at_ = 0;
+    std::unique_ptr<FileHandle> file_;
 };
 
 } // namespace ugarit::framework

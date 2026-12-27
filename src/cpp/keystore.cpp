@@ -289,6 +289,16 @@ Status KekFileKeyProvider::load_kek_bytes(std::array<std::uint8_t, 32> *out_key)
     return Status::Ok();
 }
 
+Status KekFileKeyProvider::derive(std::string_view purpose, std::array<std::uint8_t, 32> *out_key) const {
+    std::array<std::uint8_t, 32> kek{};
+    Status st = load_kek_bytes(&kek);
+    if (!st.ok()) return st;
+    const auto code = ugarit_crypto_hkdf_sha256(kek.data(), kek.size(), nullptr, 0U, reinterpret_cast<const std::uint8_t *>(purpose.data()), purpose.size(),
+                                                out_key->data(), out_key->size());
+    ugarit_crypto_cleanse(kek.data(), kek.size());
+    return code == UGARIT_OK ? Status::Ok() : Status::Error(code, StatusDetail::NONE, "HKDF failed");
+}
+
 Status KekFileKeyProvider::wrap_key(
     const std::string &kek_id,
     const std::vector<std::uint8_t> &plaintext,

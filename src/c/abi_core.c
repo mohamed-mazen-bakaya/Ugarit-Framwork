@@ -12,7 +12,8 @@ static_assert(sizeof(ugarit_status_t) == 4, "ugarit_status_t must be 32-bit");
 static_assert(sizeof(ugarit_uuid_t) == 16, "ugarit_uuid_t must be 16 bytes");
 static_assert(UGARIT_OK == 0, "UGARIT_OK must be 0");
 static_assert(UGARIT_ERR_KEY_MISMATCH == 13, "UGARIT_ERR_KEY_MISMATCH must be 13");
-static_assert(UGARIT_STATUS_COUNT == 14);
+static_assert(UGARIT_ERR_READ_ONLY == 14, "UGARIT_ERR_READ_ONLY must be 14");
+static_assert(UGARIT_STATUS_COUNT == 15);
 
 uint32_t ugarit_abi_version(void) {
     return ((uint32_t)UGARIT_ABI_VERSION_MAJOR << 16U) |
@@ -21,7 +22,7 @@ uint32_t ugarit_abi_version(void) {
 }
 
 int ugarit_status_is_valid(ugarit_status_t status) {
-    return (status >= UGARIT_OK && status <= UGARIT_ERR_KEY_MISMATCH) ? 1 : 0;
+    return (status >= UGARIT_OK && status <= UGARIT_ERR_READ_ONLY) ? 1 : 0;
 }
 
 const char *ugarit_status_name(ugarit_status_t status) {
@@ -54,6 +55,8 @@ const char *ugarit_status_name(ugarit_status_t status) {
             return "UGARIT_ERR_STALE_GENERATION";
         case UGARIT_ERR_KEY_MISMATCH:
             return "UGARIT_ERR_KEY_MISMATCH";
+        case UGARIT_ERR_READ_ONLY:
+            return "UGARIT_ERR_READ_ONLY";
         default:
             return "UGARIT_ERR_UNKNOWN";
     }

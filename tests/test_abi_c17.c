@@ -28,7 +28,8 @@ int main(void) {
         "UGARIT_ERR_LIMIT_EXCEEDED",
         "UGARIT_ERR_TLS",
         "UGARIT_ERR_STALE_GENERATION",
-        "UGARIT_ERR_KEY_MISMATCH"
+        "UGARIT_ERR_KEY_MISMATCH",
+        "UGARIT_ERR_READ_ONLY"
     };
 
     for (ugarit_status_t code = 0; code < UGARIT_STATUS_COUNT; ++code) {
@@ -43,7 +44,7 @@ int main(void) {
         }
     }
 
-    if (ugarit_status_is_valid(-1) != 0 || ugarit_status_is_valid(14) != 0) {
+    if (ugarit_status_is_valid(-1) != 0 || ugarit_status_is_valid(UGARIT_STATUS_COUNT) != 0) {
         fprintf(stderr, "Out-of-range status unexpectedly accepted\n");
         return 1;
     }

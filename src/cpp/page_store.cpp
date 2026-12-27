@@ -679,6 +679,19 @@ struct PageStore::Writer {
         return Status::Ok();
     }
 
+    // Everything below a block goes away.
+    [[nodiscard]] Status discard(const BlockRef &ref) {
+        std::shared_ptr<const Node> node;
+        Status st = store.load_node(ref, &node);
+        if (!st.ok()) return st;
+        drop(ref);
+        for (std::size_t i = 0; i < node->items.size() && st.ok(); ++i) {
+            if (node->level != 0U) st = discard(node->ref(i));
+            else if (node->items[i].own_block) drop(node->ref(i));
+        }
+        return st;
+    }
+
     // Closes the levels until one node is left.
     [[nodiscard]] Status finish(BlockRef *out_tree) {
         *out_tree = {};
@@ -711,16 +724,23 @@ Status PageStore::write(const ChangeSource &changes, PageRoot *out_root, PageRew
     dropped_ = abandoned;
     raw_bytes_ = before->raw_bytes;
     collect_free();
-    const bool compact = rewrite != PageRewrite::None;
+    const bool compact = rewrite == PageRewrite::Compact || rewrite == PageRewrite::Everything;
     lowest_first_ = compact;
 
+    const bool replace = rewrite == PageRewrite::Replace;
     Writer writer{*this, changes, compact, rewrite == PageRewrite::Everything ? 0U : file_pages_ - free_pages_};
     PageRoot next = *before;
     const auto run = [&]() -> Status {
-        Status st = writer.advance();
+        Status st = Status::Ok();
+        if (replace) {
+            if (before->tree.page != 0U) st = writer.discard(before->tree);
+            writer.entries = -static_cast<std::int64_t>(before->entries);
+            raw_bytes_ = 0;
+        }
+        if (st.ok()) st = writer.advance();
         if (!st.ok()) return st;
-        if (writer.end && !compact) return Status::Ok();
-        if (before->tree.page == 0U) {
+        if (writer.end && !compact && !replace) return Status::Ok();
+        if (before->tree.page == 0U || replace) {
             while (!writer.end) {
                 st = writer.take_change();
                 if (!st.ok()) return st;

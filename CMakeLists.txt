@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 13.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 14.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -105,6 +105,7 @@ add_library(ugarit_framework STATIC
     src/cpp/lock_manager.cpp
     src/cpp/lz.cpp
     src/cpp/page_store.cpp
+    src/cpp/raft.cpp
     src/cpp/mvcc.cpp
     src/cpp/catalog.cpp
     src/cpp/auth.cpp
@@ -404,6 +405,25 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
                  old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file in_use)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
+
+    foreach(name raft common_log)
+        add_executable(c10_${name}_test tests/test_${name}.cpp)
+        set_target_properties(c10_${name}_test PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF
+        )
+        target_link_libraries(c10_${name}_test PRIVATE ugarit_framework)
+        target_compile_options(c10_${name}_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
+    endforeach()
+    foreach(first 1 61 121)
+        add_test(NAME c10_raft_test_${first} COMMAND c10_raft_test ${first} 60)
+    endforeach()
+    # The first seed and how many
+    foreach(first 1 21 41)
+        add_test(NAME c10_common_log_test_${first} COMMAND c10_common_log_test ${first} 20)
+    endforeach()
+    add_test(NAME c10_common_log_test_commits COMMAND c10_common_log_test commits)
 
     add_executable(c7_tls_scram_wire_test tests/test_tls_scram_wire.cpp)
     set_target_properties(c7_tls_scram_wire_test PROPERTIES

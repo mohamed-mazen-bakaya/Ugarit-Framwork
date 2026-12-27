@@ -54,11 +54,12 @@ enum ugarit_status_code {
     UGARIT_ERR_LIMIT_EXCEEDED = 10,
     UGARIT_ERR_TLS = 11,
     UGARIT_ERR_STALE_GENERATION = 12,
-    UGARIT_ERR_KEY_MISMATCH = 13
+    UGARIT_ERR_KEY_MISMATCH = 13,
+    UGARIT_ERR_READ_ONLY = 14 /* A standby of a cluster was asked to change something. */
 };
 
 enum ugarit_abi_limits {
-    UGARIT_STATUS_COUNT = 14,
+    UGARIT_STATUS_COUNT = 15,
     UGARIT_WAL_HEADER_BYTES = 64,
     UGARIT_WAL_BATCH_HEADER_BYTES = 40,
     UGARIT_WAL_WATERMARK_BYTES = 64,

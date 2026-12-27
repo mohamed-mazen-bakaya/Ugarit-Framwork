@@ -933,7 +933,8 @@ void find_target(const std::vector<std::uint8_t> &bytes, const RestoreOptions &o
             const std::uint8_t *rh = bytes.data() + r;
             const std::uint32_t rplen = read_le32(rh + 16);
             last_lsn = read_le64(rh + 4);
-            if (rplen == 20U && rh[24] == static_cast<std::uint8_t>(WalRecordType::COMMIT) && rh[25] == 0U) {
+            // The time of the commit, and in a cluster also the term and the index
+            if ((rplen == 20U || rplen == 36U) && rh[24] == static_cast<std::uint8_t>(WalRecordType::COMMIT) && rh[25] == 0U) {
                 commit_us = read_le64(rh + 36);
             }
             r += 24U + static_cast<std::size_t>(rplen) + 4U;

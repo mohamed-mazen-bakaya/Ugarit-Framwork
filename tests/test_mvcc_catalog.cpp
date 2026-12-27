@@ -850,6 +850,72 @@ void test_savepoints() {
     UGARIT_CHECK(store.begin(&tx).ok() && read("a") == "1" && read("b") == "-");
 }
 
+// Lists whose keys come from the commit: who reads on behind the last key misses nothing and sees nothing twice.
+void test_appended_lists() {
+    std::cout << "[C6] test_appended_lists\n";
+    MvccStore store;
+    MvccTransaction early;
+    MvccTransaction late;
+    UGARIT_CHECK(store.begin(&early).ok() && store.append(early, "l/", to_bytes("early")).ok() && early.has_writes());
+    UGARIT_CHECK(!store.append(early, "", {}).ok() && !store.refresh(early).ok());
+    UGARIT_CHECK(store.begin(&late).ok() && store.append(late, "l/", to_bytes("late 0")).ok());
+    std::size_t savepoint = 0;
+    UGARIT_CHECK(store.set_savepoint(late, &savepoint).ok() && store.append(late, "l/", to_bytes("undone")).ok());
+    UGARIT_CHECK(store.rollback_to_savepoint(late, savepoint).ok() && store.append(late, "m/", to_bytes("other")).ok() && store.append(late, "l/", to_bytes("late 1")).ok());
+    std::vector<MvccRow> rows;
+    UGARIT_CHECK(store.scan_prefix(late, "l/", &rows).ok() && rows.empty());
+    std::uint64_t first = 0;
+    std::uint64_t second = 0;
+    MvccTransaction moved = std::move(late);
+    UGARIT_CHECK(store.commit(moved, &first).ok() && store.commit(early, &second).ok() && second > first);
+    UGARIT_CHECK(store.begin(&late).ok() && store.scan_prefix(late, "l/", &rows).ok() && rows.size() == 3U);
+    UGARIT_CHECK(from_bytes(rows[0].value) == "late 0" && from_bytes(rows[1].value) == "late 1" && from_bytes(rows[2].value) == "early");
+    UGARIT_CHECK(rows[1].key == MvccStore::appended_key("l/", first, 2U) && rows[2].key == MvccStore::appended_key("l/", second, 0U));
+    store.abort(late);
+
+    constexpr int kThreads = 6;
+    constexpr int kRounds = 300;
+    std::atomic<int> running{kThreads};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            for (int round = 0; round < kRounds; ++round) {
+                MvccTransaction tx;
+                UGARIT_CHECK(store.begin(&tx).ok());
+                for (int part = 0; part < 3; ++part) UGARIT_CHECK(store.append(tx, "s/", to_bytes(std::to_string(t) + ":" + std::to_string(round * 3 + part))).ok());
+                if (round % 7 == t) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (round % 50 == 49) store.abort(tx);
+                else UGARIT_CHECK(store.commit(tx).ok());
+            }
+            --running;
+        });
+    }
+    std::vector<int> seen(kThreads, -1);
+    std::string position;
+    int count = 0;
+    for (bool last = false; !last;) {
+        last = running == 0;
+        MvccTransaction tx;
+        UGARIT_CHECK(store.begin(&tx).ok());
+        do {
+            UGARIT_CHECK(store.scan_prefix_page(tx, "s/", position, 50U, &rows).ok());
+            for (const auto &row : rows) {
+                const auto text = from_bytes(row.value);
+                const auto thread = static_cast<std::size_t>(text[0] - '0');
+                int next = seen[thread] + 1;
+                if (next / 3 % 50 == 49) next += 3;
+                UGARIT_CHECK(std::stoi(text.substr(2)) == next);
+                seen[thread] = next;
+                ++count;
+            }
+            if (!rows.empty()) position = rows.back().key;
+        } while (!rows.empty());
+        store.abort(tx);
+    }
+    for (auto &thread : threads) thread.join();
+    UGARIT_CHECK(count == kThreads * (kRounds - kRounds / 50) * 3);
+}
+
 // Every thread adds 1 to random keys, waits for locks and starts again after a deadlock.
 void test_waiting_stress() {
     std::cout << "[C6] test_waiting_stress\n";
@@ -911,6 +977,7 @@ int main() {
     test_lock_modes();
     test_deadlocks();
     test_savepoints();
+    test_appended_lists();
     test_waiting_stress();
     test_snapshot_isolation_and_no_phantoms();
     test_paged_scan_reuses_result_buffer();

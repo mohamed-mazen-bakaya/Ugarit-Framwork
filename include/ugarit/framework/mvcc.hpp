@@ -67,7 +67,7 @@ public:
     [[nodiscard]] bool is_active() const noexcept { return active_; }
     [[nodiscard]] std::uint64_t tx_id() const noexcept { return tx_id_; }
     [[nodiscard]] std::uint64_t snapshot_ts() const noexcept { return snapshot_ts_; }
-    [[nodiscard]] bool has_writes() const noexcept { return !write_set_.empty(); }
+    [[nodiscard]] bool has_writes() const noexcept { return !write_set_.empty() || !appended_.empty(); }
 
     // Shown with the locks of this transaction.
     void set_owner(std::string owner) { owner_ = std::move(owner); }
@@ -89,6 +89,11 @@ private:
     std::uint64_t snapshot_ts_ = 0;
     bool active_ = false;
     std::map<std::string, PendingWrite> write_set_;
+    struct Appended {
+        std::string prefix;
+        std::vector<std::uint8_t> value;
+    };
+    std::vector<Appended> appended_; // Their keys are made at the commit.
     std::set<std::string, std::less<>> guarded_keys_;
 
     // The value that a write replaced, kept while there is a savepoint.
@@ -99,6 +104,7 @@ private:
     struct Savepoint {
         std::size_t undo = 0;
         std::size_t locks = 0;
+        std::size_t appended = 0;
         std::set<std::string, std::less<>> guarded_keys;
     };
     std::vector<Undo> undo_;
@@ -190,6 +196,14 @@ public:
 
     [[nodiscard]] Status del(MvccTransaction &tx,
                              std::string_view key);
+
+    // Adds a value at the end of the list below prefix. Its key is
+    // prefix, commit time (20 digits), "/", number in the transaction (10 digits).
+    // The commit makes it, so the keys of a list are in the order of the commits: who has
+    // read a list up to a key finds everything that comes later behind it. The
+    // transaction itself does not see the value.
+    [[nodiscard]] Status append(MvccTransaction &tx, std::string_view prefix, std::vector<std::uint8_t> value);
+    [[nodiscard]] static std::string appended_key(std::string_view prefix, std::uint64_t commit_ts, std::uint64_t number);
 
     [[nodiscard]] Status commit(MvccTransaction &tx,
                                 std::uint64_t *out_commit_ts = nullptr);

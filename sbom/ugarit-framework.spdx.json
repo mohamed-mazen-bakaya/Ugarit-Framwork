@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-12.0.0-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-12.0.0",
+  "name": "Ugarit-Framwork-13.0.0-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-13.0.0",
   "creationInfo": {
     "created": "2026-12-12T10:00:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "12.0.0",
+      "versionInfo": "13.0.0",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",
@@ -241,7 +241,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ab4a2bcbfc5d2e426204db3ef83ae64a966200d4f719b188eac7cf99d1d6f5ea"
+          "checksumValue": "8fbb50b7f664b70de0119f82ef8ba21f6d50bf69dcd495d834ecdac74321dd90"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -565,7 +565,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "6670a4c81563c7bb5d7d628336762a48ffd0be143227be2c5c2d2afc965a8653"
+          "checksumValue": "8e3f29daec05ab7a02cc0a48b404fbf33a9dcf8ca038b40be86331893f37e1ba"
         }
       ],
       "licenseConcluded": "Apache-2.0",

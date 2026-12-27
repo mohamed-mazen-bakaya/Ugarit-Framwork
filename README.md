@@ -24,6 +24,12 @@ write everything again for a new key. `WalEngine::retire_old_keys()` then forget
 A transaction can need several batches of the log. `LocalKeyStore::set_protector()` encrypts the key store with a `KeyProvider`,
 such as `Pkcs11KeyProvider`. Databases without pages open as before.
 
+## Lists that follow the commits
+
+Framework v13 adds `MvccStore::append()`. A transaction adds values to a list under a prefix, and the commit gives them their keys,
+which have the time of the commit. So a reader that goes on behind the last key it knows misses no value of a transaction that
+commits later.
+
 ## Bounded catalog maintenance
 
 Framework v7 includes ordered snapshot pages via

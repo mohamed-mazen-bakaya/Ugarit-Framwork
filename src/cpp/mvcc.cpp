@@ -189,6 +189,7 @@ MvccTransaction &MvccTransaction::operator=(MvccTransaction &&other) noexcept {
         snapshot_ts_ = std::exchange(other.snapshot_ts_, 0U);
         active_ = std::exchange(other.active_, false);
         write_set_ = std::move(other.write_set_);
+        appended_ = std::move(other.appended_);
         guarded_keys_ = std::move(other.guarded_keys_);
         undo_ = std::move(other.undo_);
         savepoints_ = std::move(other.savepoints_);
@@ -244,6 +245,7 @@ void MvccStore::release_tx_locked(MvccTransaction &tx) {
         trim_locked(kTrimBatch);
     }
     tx.write_set_.clear();
+    tx.appended_.clear();
     tx.active_ = false;
     tx.store_ = nullptr;
     tx.store_alive_.reset();
@@ -391,7 +393,7 @@ Status MvccStore::wait_for(MvccTransaction &tx, const LockConflict &conflict, Lo
 }
 
 Status MvccStore::refresh(MvccTransaction &tx) {
-    if (!tx.active_ || tx.store_ != this || !tx.write_set_.empty()) {
+    if (!tx.active_ || tx.store_ != this || tx.has_writes()) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Only a transaction without writes gets a new snapshot");
     }
     const std::lock_guard<TurnMutex> lk(mu_);
@@ -411,7 +413,7 @@ Status MvccStore::set_savepoint(MvccTransaction &tx, std::size_t *out_number) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::set_savepoint arguments");
     }
     *out_number = tx.savepoints_.size();
-    tx.savepoints_.push_back({tx.undo_.size(), locks_->held(tx.tx_id_), tx.guarded_keys_});
+    tx.savepoints_.push_back({tx.undo_.size(), locks_->held(tx.tx_id_), tx.appended_.size(), tx.guarded_keys_});
     return Status::Ok();
 }
 
@@ -427,6 +429,7 @@ Status MvccStore::rollback_to_savepoint(MvccTransaction &tx, std::size_t number)
         else tx.write_set_.erase(undo.key);
         tx.undo_.pop_back();
     }
+    tx.appended_.resize(std::min(tx.appended_.size(), savepoint.appended));
     tx.guarded_keys_ = savepoint.guarded_keys;
     locks_->unlock(tx.tx_id_, savepoint.locks);
     return Status::Ok();
@@ -457,6 +460,7 @@ Status MvccStore::begin(MvccTransaction *out_tx) {
     out_tx->snapshot_ts_ = committed_ts_;
     out_tx->active_ = true;
     out_tx->write_set_.clear();
+    out_tx->appended_.clear();
     out_tx->guarded_keys_.clear();
     out_tx->undo_.clear();
     out_tx->savepoints_.clear();
@@ -776,12 +780,28 @@ Status MvccStore::append_to_log(WalEngine &wal, const MvccTransaction &tx, std::
     return st.ok() ? wal.append_batch(batch, out_lsn) : st;
 }
 
+Status MvccStore::append(MvccTransaction &tx, std::string_view prefix, std::vector<std::uint8_t> value) {
+    if (!tx.active_ || tx.store_ != this || prefix.empty() || tx.appended_.size() >= 9'999'999'999U) {
+        return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::append arguments");
+    }
+    tx.appended_.push_back({std::string(prefix), std::move(value)});
+    return Status::Ok();
+}
+
+std::string MvccStore::appended_key(std::string_view prefix, std::uint64_t commit_ts, std::uint64_t number) {
+    const auto digits = [](std::uint64_t value, std::size_t width) {
+        auto text = std::to_string(value);
+        return text.insert(0U, width - std::min(width, text.size()), '0');
+    };
+    return std::string(prefix) + digits(commit_ts, 20U) + "/" + digits(number, 10U);
+}
+
 Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
     if (!tx.active_ || tx.store_ != this) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Inactive transaction on commit");
     }
 
-    if (tx.write_set_.empty()) {
+    if (!tx.has_writes()) {
         std::uint64_t snap = tx.snapshot_ts_;
         {
             std::lock_guard<TurnMutex> lk(mu_);
@@ -804,9 +824,16 @@ Status MvccStore::commit(MvccTransaction &tx, std::uint64_t *out_commit_ts) {
     // while keeping mu_ unlocked during WAL fsync so concurrent readers never block.
     std::unique_lock<std::mutex> commit_lk(commit_order_mu_, std::defer_lock);
     std::uint64_t wal_lsn = 0;
+    if (wal_ptr != nullptr || !tx.appended_.empty()) commit_lk.lock();
+
+    if (!tx.appended_.empty()) {
+        const std::uint64_t next = committed_ts() + 1U; // Only a commit changes it, and this is the next one.
+        std::uint64_t number = 0;
+        for (auto &item : tx.appended_) tx.write_set_[appended_key(item.prefix, next, number++)] = {false, std::move(item.value)};
+        tx.appended_.clear();
+    }
 
     if (wal_ptr != nullptr) {
-        commit_lk.lock();
         Status wst = append_to_log(*wal_ptr, tx, &wal_lsn);
         if (!wst.ok()) {
             commit_lk.unlock();

@@ -218,13 +218,13 @@ Status KekFileKeyProvider::load_kek_bytes(std::array<std::uint8_t, 32> *out_key)
     }
 
     std::error_code ec;
-    const std::filesystem::path kek_abs = std::filesystem::weakly_canonical(kek_file_path_, ec);
+    const std::filesystem::path kek_abs = std::filesystem::weakly_canonical(path_of(kek_file_path_), ec);
     if (ec || !std::filesystem::exists(kek_abs, ec) || !std::filesystem::is_regular_file(kek_abs, ec)) {
         return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "KEK file missing or not regular file");
     }
 
     if (!data_dir_path_.empty()) {
-        const std::filesystem::path data_abs = std::filesystem::weakly_canonical(data_dir_path_, ec);
+        const std::filesystem::path data_abs = std::filesystem::weakly_canonical(path_of(data_dir_path_), ec);
         if (!ec) {
             auto rel = kek_abs.lexically_relative(data_abs);
             if (!rel.empty() && *rel.begin() != "..") {
@@ -261,7 +261,7 @@ Status KekFileKeyProvider::load_kek_bytes(std::array<std::uint8_t, 32> *out_key)
     close(fd);
 #else
     ugarit_file_t *fh = nullptr;
-    if (ugarit_io_open(kek_abs.string().c_str(), UGARIT_OPEN_READ, &fh) != UGARIT_OK) {
+    if (ugarit_io_open(utf8_of(kek_abs).c_str(), UGARIT_OPEN_READ, &fh) != UGARIT_OK) {
         return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "Unable to open --kek-file");
     }
     std::uint64_t fsz = 0;

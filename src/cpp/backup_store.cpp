@@ -1471,6 +1471,26 @@ Status BackupStore::restore(FileSystem &fs,
         }
     }
 
+    // The old key store is replaced before the old files move, and without it nobody can read them.
+    const std::uint64_t label_gen = prior_gen > 0 ? prior_gen : 1ULL;
+    const std::string q_name = "gen-" + std::to_string(label_gen) + "-" + std::to_string(opts.now_epoch_s);
+    const std::string qroot = join_path(target_data_dir, "quarantine");
+    const std::string qsub = join_path(qroot, q_name);
+    std::uint64_t quarantined_bytes = 0;
+    bool old_keys = false;
+    (void)fs.exists(join_path(target_data_dir, "keystore.dat"), &old_keys);
+    if (!opts.discard_previous && old_keys && (!prior_wal_ckpt_files.empty() || !prior_manifest_bytes.empty())) {
+        st = fs.create_directories(qsub);
+        if (st.ok()) st = fs.sync_dir(target_data_dir);
+        if (st.ok()) st = fs.sync_dir(qroot);
+        std::vector<std::uint8_t> bytes;
+        if (st.ok()) st = read_entire_file(fs, join_path(target_data_dir, "keystore.dat"), &bytes);
+        if (st.ok()) st = write_atomic_file(fs, qsub, "keystore.dat", bytes.data(), bytes.size());
+        quarantined_bytes += bytes.size();
+        if (!bytes.empty()) ugarit_crypto_cleanse(bytes.data(), bytes.size());
+        if (!st.ok()) return st;
+    }
+
     KeyMap new_gen_keys;
     struct NewKeysGuard {
         KeyMap &keys;
@@ -1621,7 +1641,6 @@ Status BackupStore::restore(FileSystem &fs,
     if (!st.ok()) return st;
 
     std::string q_subdir_name;
-    std::uint64_t quarantined_bytes = 0;
     if (!prior_wal_ckpt_files.empty() || !prior_manifest_bytes.empty()) {
         if (opts.discard_previous) {
             for (const auto &pf : prior_wal_ckpt_files) {
@@ -1633,10 +1652,7 @@ Status BackupStore::restore(FileSystem &fs,
                 if (!st.ok()) return st;
             }
         } else {
-            const std::uint64_t label_gen = prior_gen > 0 ? prior_gen : 1ULL;
-            q_subdir_name = "gen-" + std::to_string(label_gen) + "-" + std::to_string(opts.now_epoch_s);
-            const std::string qroot = join_path(target_data_dir, "quarantine");
-            const std::string qsub = join_path(qroot, q_subdir_name);
+            q_subdir_name = q_name;
             st = fs.create_directories(qsub);
             if (!st.ok()) return st;
             st = fs.sync_dir(target_data_dir);
@@ -1955,6 +1971,8 @@ Status BackupStore::purge_expired_quarantine(FileSystem &fs,
         std::string sdir = join_path(qroot, qe.subdir_name);
         std::vector<std::string> files;
         if (fs.list_dir(sdir, &files).ok()) {
+            // The description goes last, so that a purge that was stopped is found again.
+            std::stable_partition(files.begin(), files.end(), [](const std::string &f) { return f != "quarantine_meta.json"; });
             for (const auto &f : files) {
                 std::string fpath = join_path(sdir, f);
                 std::vector<std::string> nested;
@@ -2117,36 +2135,32 @@ Status BackupStore::recover_without_mac_key(FileSystem &fs,
     std::string tail_root = join_path(join_path(data_dir, "quarantine"), tail_subdir);
     std::string tail_dir = join_path(tail_root, "unverified-tail");
     bool created_tail_dir = false;
+    bool stopped = false; // At damage. All log behind it is kept, but not read.
 
     for (std::size_t sidx = 0; sidx < segs.size(); ++sidx) {
         std::vector<std::uint8_t> bytes;
         st = read_entire_file(fs, join_path(data_dir, segs[sidx].filename), &bytes);
         if (!st.ok()) return st;
 
-        if (bytes.size() < 64U || std::memcmp(bytes.data(), WAL_MAGIC.data(), 8) != 0) {
+        bool readable = !stopped && bytes.size() >= 64U && std::memcmp(bytes.data(), WAL_MAGIC.data(), 8) == 0 &&
+                        ugarit_crc32c(0U, bytes.data(), 60) == read_le32(bytes.data() + 60);
+        if (sidx == 0 && !readable) {
             return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
                                  "Corrupt WAL header in emergency recovery");
         }
-        const std::uint32_t hcrc = read_le32(bytes.data() + 60);
-        if (ugarit_crc32c(0U, bytes.data(), 60) != hcrc) {
-            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                 "WAL header CRC32C mismatch in emergency recovery");
-        }
-        if (std::memcmp(bytes.data() + 16, m.db_uuid.bytes, 16) != 0 ||
-            read_le64(bytes.data() + 32) != m.generation_id) {
+        if (readable && (std::memcmp(bytes.data() + 16, m.db_uuid.bytes, 16) != 0 ||
+                         read_le64(bytes.data() + 32) != m.generation_id)) {
             return Status::Error(UGARIT_ERR_STALE_GENERATION, StatusDetail::NONE,
                                  "WAL header UUID/generation mismatch in emergency recovery");
         }
-        const std::uint64_t base_lsn = read_le64(bytes.data() + 40);
-        if (sidx == 0) {
-            expected_lsn = base_lsn;
-        } else if (base_lsn != expected_lsn) {
-            return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE,
-                                 "Segment base_lsn discontinuity in emergency recovery");
+        if (readable) {
+            const std::uint64_t base_lsn = read_le64(bytes.data() + 40);
+            if (sidx == 0) expected_lsn = base_lsn;
+            readable = base_lsn == expected_lsn;
         }
 
-        std::size_t pos = 64U;
-        while (pos < bytes.size()) {
+        std::size_t pos = readable ? 64U : 0U;
+        while (readable && pos < bytes.size()) {
             if (bytes.size() - pos < 40U ||
                 std::memcmp(bytes.data() + pos, BATCH_MAGIC.data(), 4) != 0) {
                 break;
@@ -2231,6 +2245,7 @@ Status BackupStore::recover_without_mac_key(FileSystem &fs,
         }
 
         if (pos < bytes.size()) {
+            stopped = true;
             if (!created_tail_dir) {
                 st = fs.create_directories(tail_dir);
                 if (!st.ok()) return st;

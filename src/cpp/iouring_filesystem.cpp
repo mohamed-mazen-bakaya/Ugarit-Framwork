@@ -29,6 +29,7 @@ Status status_from_errno(int err, const std::string &context) {
 struct RingState {
     io_uring ring{};
     bool initialized = false;
+    bool broken = false;
     std::uint32_t depth = 64U;
     std::mutex ring_mu;
 
@@ -39,190 +40,118 @@ struct RingState {
         }
     }
 
+    // Runs one operation and waits for its end. A signal only interrupts the waiting: the kernel
+    // still uses the memory of the operation, and its result must not be taken for the next one.
+    template <typename Prepare>
+    Status run(const std::string &context, int *result, const Prepare &prepare) {
+        int unused = 0;
+        return run(context, result, prepare, &unused, nullptr);
+    }
+
+    // With a second operation, it begins only if the first one ended as wanted.
+    template <typename Prepare>
+    Status run(const std::string &context, int *result, const Prepare &prepare, int *linked_result, void (*linked)(io_uring_sqe *, int), int fd = -1) {
+        const unsigned count = linked != nullptr ? 2U : 1U;
+        if (broken) return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, context + ": the ring failed before");
+        if (io_uring_sq_space_left(&ring) < count) {
+            return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, context + ": no space in the ring");
+        }
+        io_uring_sqe *sqe = io_uring_get_sqe(&ring);
+        prepare(sqe);
+        sqe->user_data = 1ULL;
+        if (linked != nullptr) {
+            sqe->flags |= IOSQE_IO_LINK;
+            io_uring_sqe *second = io_uring_get_sqe(&ring);
+            linked(second, fd);
+            second->user_data = 2ULL;
+        }
+        for (unsigned submitted = 0U; submitted < count;) {
+            const int sub = io_uring_submit(&ring);
+            if (sub >= 0) submitted += static_cast<unsigned>(sub);
+            else if (sub != -EINTR && sub != -EAGAIN && sub != -EBUSY) {
+                broken = true; // The operation is still in the ring.
+                return status_from_errno(-sub, context);
+            }
+        }
+        for (unsigned ended = 0U; ended < count;) {
+            io_uring_cqe *cqe = nullptr;
+            const int rc = io_uring_wait_cqe(&ring, &cqe);
+            if (rc == -EINTR || rc == -EAGAIN) continue;
+            if (rc < 0) {
+                broken = true;
+                return status_from_errno(-rc, context);
+            }
+            (cqe->user_data == 1ULL ? *result : *linked_result) = cqe->res;
+            io_uring_cqe_seen(&ring, cqe);
+            ++ended;
+        }
+        return Status::Ok();
+    }
+
+    static unsigned part(std::size_t left) {
+        return static_cast<unsigned>(std::min<std::size_t>(left, static_cast<std::size_t>(std::numeric_limits<int>::max())));
+    }
+
     Status submit_read(int fd, std::uint64_t offset, void *buf, std::size_t len, std::size_t *out_read) {
         std::lock_guard lk(ring_mu);
         std::size_t total = 0U;
-        auto *dst = static_cast<std::uint8_t *>(buf);
         while (total < len) {
-            const unsigned chunk = static_cast<unsigned>(
-                std::min<std::size_t>(len - total, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-            io_uring_sqe *sqe = io_uring_get_sqe(&ring);
-            if (sqe == nullptr) {
-                return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring_get_sqe failed for read");
-            }
-            io_uring_prep_read(sqe, fd, dst + total, chunk, offset + total);
-            const int sub = io_uring_submit_and_wait(&ring, 1);
-            if (sub < 0) {
-                if (sub == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-sub, "io_uring_submit_and_wait(read)");
-            }
-            io_uring_cqe *cqe = nullptr;
-            const int wait_rc = io_uring_wait_cqe(&ring, &cqe);
-            if (wait_rc < 0) {
-                if (wait_rc == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-wait_rc, "io_uring_wait_cqe(read)");
-            }
-            const int res = cqe->res;
-            io_uring_cqe_seen(&ring, cqe);
-            if (res < 0) {
-                if (res == -EINTR || res == -EAGAIN) {
-                    continue;
-                }
-                return status_from_errno(-res, "io_uring read");
-            }
-            if (res == 0) {
-                break;
-            }
+            int res = 0;
+            const Status st = run("io_uring read", &res, [&](io_uring_sqe *sqe) {
+                io_uring_prep_read(sqe, fd, static_cast<std::uint8_t *>(buf) + total, part(len - total), offset + total);
+            });
+            if (!st.ok()) return st;
+            if (res == -EINTR || res == -EAGAIN) continue;
+            if (res < 0) return status_from_errno(-res, "io_uring read");
+            if (res == 0) break;
             total += static_cast<std::size_t>(res);
         }
-        if (out_read != nullptr) {
-            *out_read = total;
-        }
+        if (out_read != nullptr) *out_read = total;
         return Status::Ok();
     }
 
     Status submit_write(int fd, std::uint64_t offset, const void *buf, std::size_t len, std::size_t *out_written) {
         std::lock_guard lk(ring_mu);
         std::size_t total = 0U;
-        const auto *src = static_cast<const std::uint8_t *>(buf);
         while (total < len) {
-            const unsigned chunk = static_cast<unsigned>(
-                std::min<std::size_t>(len - total, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-            io_uring_sqe *sqe = io_uring_get_sqe(&ring);
-            if (sqe == nullptr) {
-                return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring_get_sqe failed for write");
-            }
-            io_uring_prep_write(sqe, fd, src + total, chunk, offset + total);
-            const int sub = io_uring_submit_and_wait(&ring, 1);
-            if (sub < 0) {
-                if (sub == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-sub, "io_uring_submit_and_wait(write)");
-            }
-            io_uring_cqe *cqe = nullptr;
-            const int wait_rc = io_uring_wait_cqe(&ring, &cqe);
-            if (wait_rc < 0) {
-                if (wait_rc == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-wait_rc, "io_uring_wait_cqe(write)");
-            }
-            const int res = cqe->res;
-            io_uring_cqe_seen(&ring, cqe);
-            if (res < 0) {
-                if (res == -EINTR || res == -EAGAIN) {
-                    continue;
-                }
-                return status_from_errno(-res, "io_uring write");
-            }
-            if (res == 0) {
-                return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring write returned 0 bytes");
-            }
+            int res = 0;
+            const Status st = run("io_uring write", &res, [&](io_uring_sqe *sqe) {
+                io_uring_prep_write(sqe, fd, static_cast<const std::uint8_t *>(buf) + total, part(len - total), offset + total);
+            });
+            if (!st.ok()) return st;
+            if (res == -EINTR || res == -EAGAIN) continue;
+            if (res < 0) return status_from_errno(-res, "io_uring write");
+            if (res == 0) return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring write returned 0 bytes");
             total += static_cast<std::size_t>(res);
         }
-        if (out_written != nullptr) {
-            *out_written = total;
-        }
+        if (out_written != nullptr) *out_written = total;
         return Status::Ok();
     }
 
     Status submit_fsync(int fd, const std::string &context) {
         std::lock_guard lk(ring_mu);
-        while (true) {
-            io_uring_sqe *sqe = io_uring_get_sqe(&ring);
-            if (sqe == nullptr) {
-                return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring_get_sqe failed for fsync");
-            }
-            io_uring_prep_fsync(sqe, fd, 0U);
-            const int sub = io_uring_submit_and_wait(&ring, 1);
-            if (sub < 0) {
-                if (sub == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-sub, context);
-            }
-            io_uring_cqe *cqe = nullptr;
-            const int wait_rc = io_uring_wait_cqe(&ring, &cqe);
-            if (wait_rc < 0) {
-                if (wait_rc == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-wait_rc, context);
-            }
-            const int res = cqe->res;
-            io_uring_cqe_seen(&ring, cqe);
-            if (res < 0) {
-                if (res == -EINTR) {
-                    continue;
-                }
-                return status_from_errno(-res, context);
-            }
-            return Status::Ok();
+        int res = -EINTR;
+        while (res == -EINTR) {
+            const Status st = run(context, &res, [&](io_uring_sqe *sqe) { io_uring_prep_fsync(sqe, fd, 0U); });
+            if (!st.ok()) return st;
         }
+        return res < 0 ? status_from_errno(-res, context) : Status::Ok();
     }
 
-    Status submit_write_and_fsync_linked(int fd, std::uint64_t offset, const void *buf, std::size_t len, std::size_t *out_written) {
+    // out_synced is false when only a part was written: then the kernel does not begin the fsync.
+    Status submit_write_and_fsync_linked(int fd, std::uint64_t offset, const void *buf, std::size_t len, std::size_t *out_written,
+                                         bool *out_synced) {
         std::lock_guard lk(ring_mu);
-        const unsigned chunk = static_cast<unsigned>(
-            std::min<std::size_t>(len, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-        io_uring_sqe *sqe_w = io_uring_get_sqe(&ring);
-        if (sqe_w == nullptr) {
-            return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring_get_sqe failed for linked write");
-        }
-        io_uring_prep_write(sqe_w, fd, buf, chunk, offset);
-        sqe_w->flags |= IOSQE_IO_LINK;
-        sqe_w->user_data = 1ULL;
-
-        io_uring_sqe *sqe_s = io_uring_get_sqe(&ring);
-        if (sqe_s == nullptr) {
-            return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring_get_sqe failed for linked fsync");
-        }
-        io_uring_prep_fsync(sqe_s, fd, 0U);
-        sqe_s->user_data = 2ULL;
-
-        int sub = io_uring_submit_and_wait(&ring, 2);
-        while (sub == -EINTR) {
-            sub = io_uring_submit_and_wait(&ring, 2);
-        }
-        if (sub < 0) {
-            return status_from_errno(-sub, "io_uring_submit_and_wait(linked)");
-        }
-
-        int write_res = 0;
-        int fsync_res = 0;
-        for (int i = 0; i < 2; ++i) {
-            io_uring_cqe *cqe = nullptr;
-            int wait_rc = io_uring_wait_cqe(&ring, &cqe);
-            while (wait_rc == -EINTR) {
-                wait_rc = io_uring_wait_cqe(&ring, &cqe);
-            }
-            if (wait_rc < 0) {
-                return status_from_errno(-wait_rc, "io_uring_wait_cqe(linked)");
-            }
-            if (cqe->user_data == 1ULL) {
-                write_res = cqe->res;
-            } else {
-                fsync_res = cqe->res;
-            }
-            io_uring_cqe_seen(&ring, cqe);
-        }
-        if (write_res < 0) {
-            return status_from_errno(-write_res, "io_uring linked write");
-        }
-        if (fsync_res < 0 && fsync_res != -ECANCELED) {
-            return status_from_errno(-fsync_res, "io_uring linked fsync");
-        }
-        if (fsync_res == -ECANCELED) {
-            return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "io_uring linked fsync canceled");
-        }
-        if (out_written != nullptr) {
-            *out_written = static_cast<std::size_t>(write_res);
-        }
+        int written = 0, synced = 0;
+        const Status st = run(
+            "io_uring linked write", &written, [&](io_uring_sqe *sqe) { io_uring_prep_write(sqe, fd, buf, part(len), offset); }, &synced,
+            [](io_uring_sqe *sqe, int file) { io_uring_prep_fsync(sqe, file, 0U); }, fd);
+        if (!st.ok()) return st;
+        if (written == -EINTR || written == -EAGAIN) written = 0;
+        if (written < 0) return status_from_errno(-written, "io_uring linked write");
+        if (synced < 0 && synced != -ECANCELED && synced != -EINTR) return status_from_errno(-synced, "io_uring linked fsync");
+        *out_written = static_cast<std::size_t>(written);
+        *out_synced = synced == 0;
         return Status::Ok();
     }
 };
@@ -440,8 +369,9 @@ Status IoUringFileSystem::pwrite_and_fsync_linked(
     }
 
     std::size_t written = 0U;
+    bool synced = false;
     Status st = ring_handle->ring()->submit_write_and_fsync_linked(
-        ring_handle->fd(), offset, buf, len, &written);
+        ring_handle->fd(), offset, buf, len, &written, &synced);
     if (!st.ok()) {
         return st;
     }
@@ -449,9 +379,9 @@ Status IoUringFileSystem::pwrite_and_fsync_linked(
         const auto *rest = static_cast<const std::uint8_t *>(buf) + written;
         st = handle->pwrite(offset + written, rest, len - written, nullptr);
         if (!st.ok()) return st;
-        return handle->fsync();
+        synced = false;
     }
-    return Status::Ok();
+    return synced ? Status::Ok() : handle->fsync();
 }
 
 std::uint32_t IoUringFileSystem::queue_depth() const noexcept {

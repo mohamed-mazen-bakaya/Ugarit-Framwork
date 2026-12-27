@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 15.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 16.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -304,6 +304,9 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
     target_link_libraries(c3_pkcs11_test PRIVATE ugarit_framework)
     target_compile_options(c3_pkcs11_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
     add_test(NAME c3_pkcs11_test COMMAND c3_pkcs11_test $<TARGET_FILE:c3_mock_pkcs11_module>)
+    if(UGARIT_SOFTHSM2_LIB)
+        add_test(NAME c3_pkcs11_softhsm_test COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_softhsm.sh $<TARGET_FILE:c3_pkcs11_test> ${UGARIT_SOFTHSM2_LIB})
+    endif()
 
     add_executable(c3_crypto_cli tests/c3_crypto_cli.cpp)
     set_target_properties(c3_crypto_cli PROPERTIES
@@ -402,7 +405,7 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
     target_link_libraries(c6_mvcc_pages_test PRIVATE ugarit_framework)
     target_compile_options(c6_mvcc_pages_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
     foreach(part same_as_memory_1 same_as_memory_2 same_as_memory_3 same_as_memory_4
-                 old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file in_use)
+                 old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file checkpoint_fails in_use)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
 

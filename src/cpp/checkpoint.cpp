@@ -254,12 +254,9 @@ Status CheckpointStore::create_checkpoint(FileSystem &fs,
 
     std::string filename = format_checkpoint_filename(manifest.generation_id, target_lsn);
     std::string final_path = join_path(data_dir, filename);
-    bool exists = false;
-    st = fs.exists(final_path, &exists);
-    if (!st.ok()) return st;
-    if (exists) {
-        return Status::Error(UGARIT_ERR_ALREADY_EXISTS, StatusDetail::NONE,
-                             "Checkpoint file already exists and is immutable");
+    // A file with this name is from an attempt that failed: the manifest names an older one.
+    if (wal != nullptr && wal->is_poisoned()) {
+        return Status::Error(UGARIT_ERR_POISONED, StatusDetail::NONE, "WAL poisoned");
     }
 
     std::string sha_hex;

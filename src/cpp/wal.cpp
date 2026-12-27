@@ -1334,6 +1334,18 @@ Status WalEngine::write_attestation_batch_locked() {
     return Status::Ok();
 }
 
+Status WalEngine::publish_locked(const Manifest &next) {
+    Status st = ManifestStore::publish(fs_, data_dir_, next);
+    if (st.ok()) return st;
+    // If the new manifest is there although it failed, nobody knows which one a power failure
+    // leaves. So nothing may be written that only one of them allows.
+    Manifest stored;
+    if (!ManifestStore::load(fs_, data_dir_, &stored).ok() || ManifestStore::to_json(stored) != ManifestStore::to_json(manifest_)) {
+        poisoned_ = true;
+    }
+    return st;
+}
+
 Status WalEngine::rotate_active_key(std::uint32_t *out_new_key_id) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!open_ || poisoned_) {
@@ -1346,7 +1358,7 @@ Status WalEngine::rotate_active_key(std::uint32_t *out_new_key_id) {
     Manifest next_m = manifest_;
     next_m.wal_key_ring.push_back(new_entry);
     next_m.active_key_id = new_entry.key_id;
-    st = ManifestStore::publish(fs_, data_dir_, next_m);
+    st = publish_locked(next_m);
     if (!st.ok()) return st;
 
     manifest_ = std::move(next_m);
@@ -1368,7 +1380,7 @@ Status WalEngine::retire_old_keys() {
     Manifest next_m = manifest_;
     const auto active = manifest_.active_key_id;
     if (std::erase_if(next_m.wal_key_ring, [&](const KeyRingEntry &entry) { return entry.key_id != active; }) != 0U) {
-        const Status st = ManifestStore::publish(fs_, data_dir_, next_m);
+        const Status st = publish_locked(next_m);
         if (!st.ok()) return st;
         manifest_ = std::move(next_m);
     }
@@ -1393,7 +1405,7 @@ Status WalEngine::forget_sealed_segments(std::uint64_t last_seg_num) {
         return s.seg_num <= last_seg_num && s.end_lsn <= next_m.checkpoint_lsn;
     });
     if (removed == 0U) return Status::Ok();
-    Status st = ManifestStore::publish(fs_, data_dir_, next_m);
+    Status st = publish_locked(next_m);
     if (!st.ok()) return st;
     manifest_ = std::move(next_m);
     // The limit is about the files that are there.
@@ -1507,7 +1519,7 @@ Status WalEngine::record_checkpoint(std::uint64_t checkpoint_lsn, const std::str
         next_m.checkpoint_sha256 = checkpoint_sha256;
     }
     if (format_version != 0U) next_m.format_version = format_version;
-    Status st = ManifestStore::publish(fs_, data_dir_, next_m);
+    Status st = publish_locked(next_m);
     if (!st.ok()) return st;
     manifest_ = std::move(next_m);
     return Status::Ok();

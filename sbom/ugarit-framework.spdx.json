@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "Ugarit-Framwork-15.0.0-SBOM",
-  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-15.0.0",
+  "name": "Ugarit-Framwork-16.0.0-SBOM",
+  "documentNamespace": "https://ugarit-db.org/spdx/ugarit-framework-16.0.0",
   "creationInfo": {
     "created": "2026-12-12T10:00:00Z",
     "creators": [
@@ -15,7 +15,7 @@
     {
       "SPDXID": "SPDXRef-Package-Ugarit-Framwork",
       "name": "Ugarit-Framwork",
-      "versionInfo": "15.0.0",
+      "versionInfo": "16.0.0",
       "downloadLocation": "https://github.com/mohamed-mazen-bakaya/Ugarit-Framwork-.git",
       "filesAnalyzed": true,
       "licenseConcluded": "Apache-2.0",
@@ -169,7 +169,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ab49910aa5edc0efcc61939721c48c0d194f63167f4ec6d6101bee8a7db42ad7"
+          "checksumValue": "60fd289007070ab37f8a3728beba8a691814e5305f8d24e8d4adadbec9b3be54"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -265,7 +265,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "39980f4b50db5b595428e3f4bd6ab123eea4f65b92123865ad1e715bdfd1b491"
+          "checksumValue": "599b3a48ba0b8d8a25337e6bdeacfebfe4df5f0768605d27a0bbb2a785a9244a"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -337,7 +337,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "4a386f5651798daa2d1364e9661fb994a246f7d4ca2e5a1d45f8250500fa314b"
+          "checksumValue": "7e2db60f29ac8e1288aa106e506c8df5a0f7bde95d36ce87c1c9311a195cf1a3"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -433,7 +433,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "2bc240933d8f2a7c3af7feb8e1a89a1147e28d38bf3e0d8e8bc3eb452eba97c0"
+          "checksumValue": "31920a70768a2a11710ee35f29c8377b7cbbea8a01f03454ffda619f83b31184"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -445,7 +445,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "43f1064d57bbd6a646a64b968973fcf3ebfb88f253db73c6ffcad69b1f8cdf76"
+          "checksumValue": "e1654d3f1e8255211e1472503b0c6f4e8a753777f5a484d07337a632eca8b006"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -469,7 +469,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "b956b20c60deca9a3d13eb2bd79183adcff9873b3296625b2191d548600d4be0"
+          "checksumValue": "e1df1d44cce911d029444c3eb5f3bb55da366bb989fc81c9d56cb5e1079c06ad"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -493,7 +493,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8b4104819f334551627f7f106f0e26939475949c2edb5dac32d2cd11dd05fc85"
+          "checksumValue": "dffad76ed7a8763cd2e13954f83e3cd25823255588db5ead46a61f39451d7f81"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -505,7 +505,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8251bb0c80746b02d715d0e592ce350db717077fd39b0064e147d403653d66ee"
+          "checksumValue": "2d58796234380de661e8fccded43a67403d085e3fe4d98fc4b0d88191ec1914d"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -517,7 +517,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "16d56c3165fdcfcd7c710a7a949b2ca5af398d4d700fd62246c90d7e7aed35fa"
+          "checksumValue": "59c9cb71026fdffa25a4f8a8237a60a91c2eddc5da4a7e1caaadf2d8f5277c55"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -529,7 +529,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "5c3b5571961328b02ba73148c5a7df4435e56f742428893eaef5017b35d9754d"
+          "checksumValue": "d02c81cbc5d061297ec471238da3845f40cf3dd97380fe9c67f3a26d998981ae"
         }
       ],
       "licenseConcluded": "Apache-2.0",
@@ -625,7 +625,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "26d2e6b9ce77b1f1b8f0041a11c9896bc437b4665639e6375b40a986d6f8be7c"
+          "checksumValue": "b89542abb2b829d501adb41610bc840090380d63a8d552331b97e2301e3af871"
         }
       ],
       "licenseConcluded": "Apache-2.0",

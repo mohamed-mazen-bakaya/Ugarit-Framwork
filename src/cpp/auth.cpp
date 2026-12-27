@@ -52,6 +52,7 @@ bool base64_decode(std::string_view in, std::vector<std::uint8_t> *out) {
         const int d = p2 ? 0 : val(static_cast<unsigned char>(in[i + 3U]));
         if (a < 0 || b < 0 || c < 0 || d < 0) return false;
         if (p1 && !p2) return false;
+        if (p2 && i + 4U != in.size()) return false; // Only at the end
         const std::uint32_t n = (static_cast<std::uint32_t>(a) << 18U) |
                                 (static_cast<std::uint32_t>(b) << 12U) |
                                 (static_cast<std::uint32_t>(c) << 6U) |

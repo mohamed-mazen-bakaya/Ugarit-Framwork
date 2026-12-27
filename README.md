@@ -67,11 +67,15 @@ verifier keys. The existing in-memory store constructor continues to work.
 The C ABI is unchanged.
 
 ## Standards & ABI Boundary
+- **Paths** are UTF-8 on all systems, also on Windows. `path_of()` and `utf8_of()` convert them for the standard library.
 - **Public ABI (`include/ugarit/framework/ugarit_abi.h`)**: Strict ISO C17-compatible subset (`-std=c17`, verified via Python `cffi`), contiguous status codes `0..14`.
 - **Internal C (`src/c/*.c`)**: ISO C23 (`-std=c23`, probed via `check_c_source_compiles` for `__STDC_VERSION__ >= 202000L`, single-argument `static_assert`, `bool`, and `nullptr` so both GCC 14.2+ and Clang 18.1+ are supported).
 - **Internal C++ (`include/ugarit/framework/*.hpp`, `src/cpp/*.cpp`)**: ISO C++20 (`-std=c++20`), including `StatusDetail` in `status.hpp`.
 
 ## Gate C1 Quick Start
+
+Supported systems are Windows 10 version 1903 or newer and Linux, both on x86-64. ARM processors are not tested.
+macOS is not supported: the access to files and key devices uses functions that it does not have.
 
 ### Windows (MSYS2 CLANG64 & UCRT64)
 ```sh

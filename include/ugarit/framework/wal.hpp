@@ -148,6 +148,7 @@ private:
         std::uint64_t base_lsn,
         bool create_new);
     [[nodiscard]] Status sync_locked();
+    [[nodiscard]] Status publish_locked(const Manifest &next);
     [[nodiscard]] Status write_attestation_batch_locked();
     [[nodiscard]] Status seal_active_segment_locked();
     void reset_seg_sha_locked();

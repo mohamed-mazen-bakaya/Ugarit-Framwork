@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <mutex>
 
 #ifdef _WIN32
@@ -221,16 +222,47 @@ Status read_pin_from_source(const std::string &pin_source, std::string *out_pin)
 
 } // namespace
 
+namespace {
+
+// A module can be initialized only once in a process, so all providers with the same one share it.
+struct Module {
+#ifdef _WIN32
+    HMODULE handle = NULL;
+#else
+    void *handle = nullptr;
+#endif
+    CK_FUNCTION_LIST_PTR fn = nullptr;
+    bool initialized = false;
+    std::mutex mu; // For its calls: the login belongs to the process too.
+
+    Module() = default;
+    Module(const Module &) = delete;
+    Module &operator=(const Module &) = delete;
+    ~Module() {
+        if (fn != nullptr && initialized && fn->C_Finalize) (void)fn->C_Finalize(nullptr);
+#ifdef _WIN32
+        if (handle != NULL) FreeLibrary(handle);
+#else
+        if (handle != nullptr) dlclose(handle);
+#endif
+    }
+};
+
+// Loading and unloading happen under this lock.
+std::mutex modules_mu;
+std::map<std::string, std::weak_ptr<Module>> &modules() {
+    static std::map<std::string, std::weak_ptr<Module>> loaded;
+    return loaded;
+}
+
+} // namespace
+
 struct Pkcs11KeyProvider::Impl {
     std::mutex mu_;
     std::string uri;
     std::vector<AllowedPkcs11Module> allowlist;
     bool require_root_dir_owner = true;
-#ifdef _WIN32
-    HMODULE mod = NULL;
-#else
-    void *mod = nullptr;
-#endif
+    std::shared_ptr<Module> module;
     CK_FUNCTION_LIST_PTR fn = nullptr;
     std::atomic<bool> initialized{false};
     ParsedPkcs11Uri parsed{};
@@ -243,21 +275,8 @@ struct Pkcs11KeyProvider::Impl {
         if (!parsed.pin_value.empty()) {
             ugarit_crypto_cleanse(parsed.pin_value.data(), parsed.pin_value.size());
         }
-        if (fn && initialized.load(std::memory_order_relaxed) && fn->C_Finalize) {
-            (void)fn->C_Finalize(nullptr);
-            initialized.store(false, std::memory_order_relaxed);
-        }
-#ifdef _WIN32
-        if (mod != NULL) {
-            FreeLibrary(mod);
-            mod = NULL;
-        }
-#else
-        if (mod != nullptr) {
-            dlclose(mod);
-            mod = nullptr;
-        }
-#endif
+        const std::lock_guard lock(modules_mu);
+        module.reset();
     }
 
     Status ensure_loaded() {
@@ -299,7 +318,7 @@ struct Pkcs11KeyProvider::Impl {
         }
 
         std::error_code ec;
-        const std::filesystem::path req_canon = std::filesystem::weakly_canonical(local_parsed.module_path, ec);
+        const std::filesystem::path req_canon = std::filesystem::weakly_canonical(path_of(local_parsed.module_path), ec);
         if (ec) {
             cleanse_locals();
             return Status::Error(
@@ -310,7 +329,7 @@ struct Pkcs11KeyProvider::Impl {
 
         const AllowedPkcs11Module *matched = nullptr;
         for (const auto &entry : allowlist) {
-            const std::filesystem::path allowed_canon = std::filesystem::weakly_canonical(entry.path, ec);
+            const std::filesystem::path allowed_canon = std::filesystem::weakly_canonical(path_of(entry.path), ec);
             if (!ec && allowed_canon == req_canon) {
                 matched = &entry;
                 break;
@@ -369,9 +388,16 @@ struct Pkcs11KeyProvider::Impl {
             cleanse_locals();
             return Status::Ok();
         }
-        HMODULE local_mod = LoadLibraryW(wpath.c_str());
+        const std::lock_guard modules_lock(modules_mu);
+        auto &shared = modules()[actual_hex + " " + utf8_of(req_canon)];
+        auto local = shared.lock();
+        const bool known = local != nullptr;
+        if (!known) {
+            local = std::make_shared<Module>();
+            local->handle = LoadLibraryW(wpath.c_str());
+        }
         CloseHandle(h);
-        if (local_mod == NULL) {
+        if (local->handle == NULL) {
             cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
@@ -379,7 +405,7 @@ struct Pkcs11KeyProvider::Impl {
                 "LoadLibraryW failed on verified PKCS#11 module");
         }
         auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(
-            reinterpret_cast<void *>(GetProcAddress(local_mod, "C_GetFunctionList")));
+            reinterpret_cast<void *>(GetProcAddress(local->handle, "C_GetFunctionList")));
 #else
         const std::string parent = req_canon.parent_path().string();
         struct stat p_st{};
@@ -425,48 +451,42 @@ struct Pkcs11KeyProvider::Impl {
             cleanse_locals();
             return Status::Ok();
         }
-        // Load directly from verified open fd via /proc/self/fd/N (eliminates path-swap TOCTOU).
-        const std::string fd_path = "/proc/self/fd/" + std::to_string(fd);
-        void *local_mod = dlopen(fd_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        const std::lock_guard modules_lock(modules_mu);
+        auto &shared = modules()[actual_hex + " " + utf8_of(req_canon)];
+        auto local = shared.lock();
+        const bool known = local != nullptr;
+        if (!known) {
+            // Load directly from verified open fd via /proc/self/fd/N (eliminates path-swap TOCTOU).
+            const std::string fd_path = "/proc/self/fd/" + std::to_string(fd);
+            local = std::make_shared<Module>();
+            local->handle = dlopen(fd_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        }
         close(fd);
-        if (local_mod == nullptr) {
+        if (local->handle == nullptr) {
             cleanse_locals();
             return Status::Error(
                 UGARIT_ERR_KEY_MISMATCH,
                 StatusDetail::KEK_UNAVAILABLE,
                 "dlopen(/proc/self/fd/...) failed on verified PKCS#11 module");
         }
-        auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(dlsym(local_mod, "C_GetFunctionList"));
+        auto get_fn_list = reinterpret_cast<CK_C_GetFunctionList>(dlsym(local->handle, "C_GetFunctionList"));
 #endif
-        CK_FUNCTION_LIST_PTR local_fn = nullptr;
-        if (!get_fn_list || get_fn_list(&local_fn) != CKR_OK || !local_fn) {
-#ifdef _WIN32
-            FreeLibrary(local_mod);
-#else
-            dlclose(local_mod);
-#endif
-            cleanse_locals();
-            return Status::Error(
-                UGARIT_ERR_KEY_MISMATCH,
-                StatusDetail::KEK_UNAVAILABLE,
-                "C_GetFunctionList failed");
-        }
-        if (local_fn->C_Initialize(nullptr) != CKR_OK) {
-#ifdef _WIN32
-            FreeLibrary(local_mod);
-#else
-            dlclose(local_mod);
-#endif
-            cleanse_locals();
-            return Status::Error(
-                UGARIT_ERR_KEY_MISMATCH,
-                StatusDetail::KEK_UNAVAILABLE,
-                "PKCS#11 C_Initialize failed");
+        if (!known) {
+            const auto failed = [&](const char *message) {
+                cleanse_locals();
+                return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, message);
+            };
+            if (!get_fn_list || get_fn_list(&local->fn) != CKR_OK || !local->fn) return failed("C_GetFunctionList failed");
+            // The program itself may use the module too, and then it also ends it.
+            const CK_RV begun = local->fn->C_Initialize(nullptr);
+            if (begun != CKR_OK && begun != CKR_CRYPTOKI_ALREADY_INITIALIZED) return failed("PKCS#11 C_Initialize failed");
+            local->initialized = begun == CKR_OK;
+            shared = local;
         }
         parsed = std::move(local_parsed);
         effective_pin = std::move(local_pin);
-        mod = local_mod;
-        fn = local_fn;
+        module = std::move(local);
+        fn = module->fn;
         initialized.store(true, std::memory_order_release);
         return Status::Ok();
     }
@@ -527,7 +547,7 @@ struct Pkcs11KeyProvider::Impl {
                 CKU_USER,
                 reinterpret_cast<CK_UTF8CHAR_PTR>(const_cast<char *>(effective_pin.data())),
                 static_cast<CK_ULONG>(effective_pin.size()));
-            if (lrv != CKR_OK) {
+            if (lrv != CKR_OK && lrv != CKR_USER_ALREADY_LOGGED_IN) {
                 (void)fn->C_CloseSession(sess);
                 return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEK_UNAVAILABLE, "PKCS#11 C_Login failed");
             }
@@ -642,7 +662,7 @@ Status Pkcs11KeyProvider::wrap_key(
     if (!load_st.ok()) {
         return load_st;
     }
-    std::lock_guard<std::mutex> lk(impl_->mu_);
+    std::lock_guard<std::mutex> lk(impl_->module->mu);
 
     CK_SESSION_HANDLE sess = 0;
     CK_OBJECT_HANDLE wrapping_key = 0;
@@ -722,7 +742,7 @@ Status Pkcs11KeyProvider::unwrap_key(
     if (!load_st.ok()) {
         return load_st;
     }
-    std::lock_guard<std::mutex> lk(impl_->mu_);
+    std::lock_guard<std::mutex> lk(impl_->module->mu);
 
     CK_SESSION_HANDLE sess = 0;
     CK_OBJECT_HANDLE wrapping_key = 0;

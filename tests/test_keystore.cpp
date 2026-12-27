@@ -176,7 +176,10 @@ int main() {
         }
 
         // Valid external KEK file outside data_dir (exact 32 bytes)
-        const std::string ext_kek_path = (base / "external.kek").string();
+        // in a folder whose name has letters of several languages
+        const std::string letters = utf8_of(base) + "/D\xC3\xA4t\xC3\xA4 \xD8\xB3\xD9\x88\xD9\x82";
+        const std::string ext_kek_path = letters + "/external \xE2\x82\xAC.kek";
+        if (!fs.create_directories(letters).ok()) return 1;
         std::unique_ptr<FileHandle> kfh;
         if (!fs.open(ext_kek_path, OpenOptions{.read = true, .write = true, .create = true, .truncate = true}, &kfh).ok()) {
             return 1;
@@ -186,6 +189,11 @@ int main() {
         (void)kfh->pwrite(0, raw_kek.data(), raw_kek.size());
         (void)kfh->fsync();
         (void)kfh->close();
+        std::vector<std::string> names;
+        if (!fs.list_dir(letters, &names).ok() || names != std::vector<std::string>{"external \xE2\x82\xAC.kek"}) {
+            std::cerr << "The names in a folder are not UTF-8\n";
+            return 1;
+        }
 #ifndef _WIN32
         (void)chmod(ext_kek_path.c_str(), 0400);
 #endif

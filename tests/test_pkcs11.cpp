@@ -110,6 +110,17 @@ int main(int argc, char **argv) {
             std::cerr << "kek_id binding mismatch was not rejected\n";
             return 1;
         }
+        // Another one with the same module, which goes on when the first one ends
+        auto second = std::make_unique<Pkcs11KeyProvider>(hex_id_uri, std::vector<AllowedPkcs11Module>{{mod_path, mod_sha}}, false);
+        if (!second->unwrap_key("hsm-1", wrapped, &unwrapped).ok() || unwrapped != wal_key) {
+            std::cerr << "A second provider with the same module failed\n";
+            return 1;
+        }
+        second.reset();
+        if (!ok_prov.unwrap_key("hsm-1", wrapped, &unwrapped).ok() || unwrapped != wal_key) {
+            std::cerr << "The end of one provider ended the other one\n";
+            return 1;
+        }
     }
 
     // The key of the device protects the key store of a database.

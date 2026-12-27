@@ -7,10 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -51,6 +53,15 @@ public:
     virtual ~DirLock() = default;
     [[nodiscard]] virtual Status release() = 0;
 };
+
+// Paths are UTF-8 everywhere. The standard library would read a plain string in the code page of Windows.
+[[nodiscard]] inline std::filesystem::path path_of(std::string_view utf8) {
+    return {std::u8string(utf8.begin(), utf8.end())};
+}
+[[nodiscard]] inline std::string utf8_of(const std::filesystem::path &path) {
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
 
 class FileSystem {
 public:

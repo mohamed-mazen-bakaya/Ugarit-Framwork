@@ -5,6 +5,8 @@
 #include "ugarit/framework/manifest.hpp"
 #include "ugarit/framework/wal.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -249,6 +251,13 @@ void test_quarantine_grace_cap_and_discard_previous() {
     std::uint64_t qtotal = 0;
     UGARIT_CHECK(BackupStore::list_quarantine(fs, target_dir, &qentries, &qtotal).ok());
     UGARIT_CHECK(qentries.size() == 1U && qtotal > 0ULL);
+    {
+        // With the old keys, the old files can still be read.
+        LocalKeyStore old_ks(&fs, target_dir + "/quarantine/" + qentries[0].subdir_name, KeyStoreProtection::FILE_0600);
+        std::array<std::uint8_t, 32> before{}, kept{};
+        UGARIT_CHECK(tgt_ks.get_master_key(1U, &before).ok());
+        UGARIT_CHECK(old_ks.load().ok() && old_ks.get_master_key(1U, &kept).ok() && kept == before);
+    }
 
     // Before 72h expires: purge removes nothing.
     PurgeResult p1{};
@@ -328,6 +337,40 @@ void test_recover_without_mac_key() {
         UGARIT_CHECK(after_size == orig_size + 19ULL);
         UGARIT_CHECK(fh->close().ok());
     }
+}
+
+// Damage in the middle of the log: all before it is read, and all behind it is kept.
+void test_recover_before_damage() {
+    std::cout << "[C5] test_recover_before_damage\n";
+    FaultFileSystem fs;
+    const std::string data_dir = "/emerg_damaged";
+    UGARIT_CHECK(fs.create_directories(data_dir).ok());
+    LocalKeyStore ks(&fs, data_dir, KeyStoreProtection::FILE_0600);
+    ugarit_uuid_t db_uuid{};
+    UGARIT_CHECK(ugarit_crypto_random_bytes(db_uuid.bytes, 16) == UGARIT_OK);
+    UGARIT_CHECK(WalEngine::init_fresh(&fs, &ks, data_dir, db_uuid).ok());
+    WalConfig cfg{};
+    cfg.wal_segment_size_bytes = 256ULL;
+    WalEngine wal;
+    UGARIT_CHECK(wal.open(&fs, &ks, data_dir, cfg).ok());
+    for (std::uint64_t i = 1; i <= 12U; ++i) {
+        std::uint64_t lsn = 0;
+        UGARIT_CHECK(wal.append_batch({{WalRecordType::PUT, i, 0U, make_payload(static_cast<std::uint8_t>(i), 32)}}, &lsn).ok());
+    }
+    UGARIT_CHECK(wal.clean_shutdown().ok());
+    std::unique_ptr<FileHandle> fh;
+    UGARIT_CHECK(fs.open(data_dir + "/wal-1-2.log", OpenOptions{.read = true, .write = true}, &fh).ok());
+    const std::uint8_t wrong = 0xEE;
+    UGARIT_CHECK(fh->pwrite(64U + 40U, &wrong, 1U).ok() && fh->fsync().ok() && fh->close().ok());
+
+    LocalKeyStore empty_ks(&fs, data_dir + "/new", KeyStoreProtection::FILE_0600);
+    EmergencyRecoveryResult er{};
+    UGARIT_CHECK(BackupStore::recover_without_mac_key(fs, data_dir, &empty_ks, 42000ULL, 3600ULL, &er).ok());
+    UGARIT_CHECK(!er.records.empty() && er.records.size() < 12U && er.recovered_through_lsn == er.records.size());
+    std::vector<std::string> files, tails;
+    UGARIT_CHECK(fs.list_dir(data_dir, &files).ok() && fs.list_dir(er.unverified_tail_dir, &tails).ok());
+    const auto logs = std::count_if(files.begin(), files.end(), [](const std::string &name) { return name.starts_with("wal-1-"); });
+    UGARIT_CHECK(logs > 2 && static_cast<std::ptrdiff_t>(tails.size()) == logs - 1);
 }
 
 void test_checkpoint_and_wal_overlap_no_overwrite() {
@@ -840,6 +883,7 @@ int main() {
     test_backup_restore_after_prune_and_rewrap();
     test_quarantine_grace_cap_and_discard_previous();
     test_recover_without_mac_key();
+    test_recover_before_damage();
     test_checkpoint_and_wal_overlap_no_overwrite();
     test_tampered_backup_rejected_no_mac_laundering();
     test_restore_crash_sweep_atomic_replace();

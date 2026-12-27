@@ -555,6 +555,66 @@ void test_checkpoints_while_in_use() {
     std::cout << "  " << transfers << " transfers\n";
 }
 
+// A checkpoint fails at any of its steps. The next one works or the log refuses all writing,
+// and a power failure leaves the data in both cases.
+void test_checkpoint_fails() {
+    std::cout << "[C6] test_checkpoint_fails\n";
+    std::size_t failed = 0, poisoned = 0;
+    for (const auto op : {FaultOp::PWRITE, FaultOp::FSYNC, FaultOp::ATOMIC_REPLACE, FaultOp::SYNC_DIR}) {
+        for (std::uint64_t call = 1;; ++call) {
+            FaultFileSystem fs;
+            OK(fs.create_directories(kDir));
+            auto db = std::make_unique<Db>(fs, true);
+            const auto put_all = [&](const std::string &value) {
+                MvccTransaction tx;
+                OK(db->store->begin(&tx));
+                for (int i = 0; i < 60; ++i) OK(db->store->put(tx, "k" + std::to_string(i), text(value + std::string(300, 'x'))));
+                OK(db->store->commit(tx));
+            };
+            put_all("first");
+            db->checkpoint();
+            put_all("second");
+            const auto attempt = [&] {
+                PageCheckpoint next;
+                Status st = db->store->write_pages(&next, PageRewrite::None);
+                if (st.ok()) st = CheckpointStore::create_checkpoint(fs, kDir, next.wal_lsn, next.encode(), nullptr, db->wal.get());
+                if (st.ok()) db->store->publish_pages(next);
+                return st;
+            };
+            fs.inject_fault(op, call);
+            const auto st = attempt();
+            fs.clear_faults();
+            if (st.ok()) break; // It has fewer calls.
+            ++failed;
+            if (db->wal->is_poisoned()) {
+                ++poisoned;
+                UGARIT_CHECK(attempt().code == UGARIT_ERR_POISONED);
+            } else {
+                OK(attempt());
+                if (call % 2U == 0U) {
+                    put_all("second");
+                    PageCheckpoint unfinished;
+                    OK(db->store->write_pages(&unfinished, PageRewrite::None));
+                }
+            }
+            db.reset();
+            if (call % 3U == 0U) fs.simulate_random_crash(call);
+            else fs.simulate_power_loss();
+            db = std::make_unique<Db>(fs);
+            MvccTransaction tx;
+            OK(db->store->begin(&tx));
+            for (int i = 0; i < 60; ++i) {
+                bool found = false;
+                Bytes value;
+                OK(db->store->get(tx, "k" + std::to_string(i), &found, &value));
+                UGARIT_CHECK(found && value == text("second" + std::string(300, 'x')));
+            }
+        }
+    }
+    std::cout << failed << " failures, " << poisoned << " of them stop the writing\n";
+    UGARIT_CHECK(failed > 8U && poisoned == 1U);
+}
+
 } // namespace
 
 // Without an argument every test runs. An argument names the one to run.
@@ -572,6 +632,7 @@ int main(int argc, char **argv) {
         {"nothing_readable", test_nothing_readable_in_files},
         {"backup_and_restore", test_backup_and_restore},
         {"smaller_file", test_smaller_file},
+        {"checkpoint_fails", test_checkpoint_fails},
         {"in_use", test_checkpoints_while_in_use},
     };
     bool any = false;

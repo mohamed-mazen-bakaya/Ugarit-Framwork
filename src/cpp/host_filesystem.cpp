@@ -177,15 +177,16 @@ Status HostFileSystem::list_dir(const std::string &dir_path, std::vector<std::st
     }
     out_entries->clear();
     std::error_code ec;
-    const std::filesystem::path p(dir_path);
+    const auto p = path_of(dir_path);
     if (!std::filesystem::exists(p, ec)) {
         return Status::Error(UGARIT_ERR_NOT_FOUND, StatusDetail::NONE, "Directory not found: " + dir_path);
     }
-    for (const auto &entry : std::filesystem::directory_iterator(p, ec)) {
-        if (ec) {
-            return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, ec.message());
-        }
-        out_entries->push_back(entry.path().filename().string());
+    std::filesystem::directory_iterator entry(p, ec);
+    for (; !ec && entry != std::filesystem::directory_iterator{}; entry.increment(ec)) {
+        out_entries->push_back(utf8_of(entry->path().filename()));
+    }
+    if (ec) {
+        return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "The folder " + dir_path + " cannot be read: " + ec.message());
     }
     std::sort(out_entries->begin(), out_entries->end());
     return Status::Ok();

@@ -23,6 +23,8 @@ has changed (`write_pages()`), while transactions go on, and can move blocks to 
 write everything again for a new key. `WalEngine::retire_old_keys()` then forgets the old ones. Keys and values in the log are encrypted too.
 A transaction can need several batches of the log. `LocalKeyStore::set_protector()` encrypts the key store with a `KeyProvider`,
 such as `Pkcs11KeyProvider`. Databases without pages open as before.
+A backup of the pages is unpacked, compressed again with Zstandard, and encrypted (`BackupOptions::compress`). `zstd.hpp` offers
+Zstandard 1.6.0 to programs that use the Framework. Its source is in `third_party/zstd` and is built in.
 
 ## Lists that follow the commits
 

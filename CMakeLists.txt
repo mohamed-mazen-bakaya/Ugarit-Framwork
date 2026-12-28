@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(UgaritFramwork VERSION 16.0.0 LANGUAGES C CXX)
+project(UgaritFramwork VERSION 17.0.0 LANGUAGES C CXX)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS "14.2")
     message(FATAL_ERROR
@@ -105,6 +105,8 @@ add_library(ugarit_framework STATIC
     src/cpp/lock_manager.cpp
     src/cpp/lz.cpp
     src/cpp/page_store.cpp
+    src/cpp/page_pack.cpp
+    src/cpp/zstd.cpp
     src/cpp/raft.cpp
     src/cpp/mvcc.cpp
     src/cpp/catalog.cpp
@@ -112,6 +114,16 @@ add_library(ugarit_framework STATIC
 )
 
 add_library(ugarit::framework ALIAS ugarit_framework)
+
+# Zstandard is built in. Its names stay hidden, because a program that loads the ODBC driver can have its own copy.
+file(GLOB UGARIT_ZSTD_SOURCES CONFIGURE_DEPENDS
+    third_party/zstd/lib/common/*.c third_party/zstd/lib/compress/*.c third_party/zstd/lib/decompress/*.c)
+add_library(ugarit_zstd OBJECT ${UGARIT_ZSTD_SOURCES})
+set_target_properties(ugarit_zstd PROPERTIES C_STANDARD 11 C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(ugarit_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTDLIB_VISIBLE= ZSTDERRORLIB_VISIBLE=)
+target_compile_options(ugarit_zstd PRIVATE ${UGARIT_SANITIZER_FLAGS})
+target_sources(ugarit_framework PRIVATE $<TARGET_OBJECTS:ugarit_zstd>)
+target_include_directories(ugarit_framework SYSTEM PRIVATE third_party/zstd/lib)
 
 target_include_directories(ugarit_framework
     PUBLIC
@@ -391,7 +403,7 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
     target_link_libraries(c6_page_store_test PRIVATE ugarit_framework)
     target_compile_options(c6_page_store_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
     # One test for each part, so that they run side by side.
-    foreach(part lz random_changes_1 random_changes_2 random_changes_3 random_changes_4 random_changes_5 random_changes_6
+    foreach(part lz zstd random_changes_1 random_changes_2 random_changes_3 random_changes_4 random_changes_5 random_changes_6
                  file_does_not_grow power_loss damage_and_keys new_key readers_and_writer)
         add_test(NAME c6_page_store_test_${part} COMMAND c6_page_store_test ${part})
     endforeach()

@@ -40,6 +40,7 @@ struct BackupManifest {
     std::string pages_file;
     std::string pages_sha256;
     std::uint64_t pages_bytes = 0;
+    std::uint64_t pages_packed_bytes = 0; // In the backup, if it is compressed with Zstandard, else 0. The two above are of the page file itself.
     std::uint64_t last_durable_lsn = 0;
     std::uint32_t active_key_id = 0;
     std::string kek_id;
@@ -52,6 +53,7 @@ struct BackupManifest {
 
 struct BackupOptions {
     std::uint64_t now_epoch_s = 0;
+    bool compress = true; // The page file, with Zstandard. Versions before 17 of the framework cannot restore it.
 };
 
 struct RestoreOptions {

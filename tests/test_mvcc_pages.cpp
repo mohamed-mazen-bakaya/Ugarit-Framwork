@@ -361,8 +361,7 @@ void test_nothing_readable_in_files() {
     UGARIT_CHECK(rows.size() == 1U && rows[0].value == text(value));
 }
 
-void test_backup_and_restore() {
-    std::cout << "[C6] test_backup_and_restore\n";
+void check_backup_and_restore(bool compress) {
     FaultFileSystem fs;
     for (const char *dir : {"/db", "/backup", "/restored"}) OK(fs.create_directories(dir));
     PassphraseKeyProvider passphrase("a passphrase for the test", UGARIT_PBKDF2_MIN_ITERATIONS);
@@ -386,7 +385,7 @@ void test_backup_and_restore() {
         UGARIT_CHECK(rows.size() == numbers);
     };
     const auto backup = [&](BackupManifest *out) {
-        return BackupStore::create_backup(fs, db->wal.get(), kDir, "/backup", *db->keys, &passphrase, "kek", {.now_epoch_s = 1U}, out);
+        return BackupStore::create_backup(fs, db->wal.get(), kDir, "/backup", *db->keys, &passphrase, "kek", {.now_epoch_s = 1U, .compress = compress}, out);
     };
     const auto at = [](std::uint64_t now) {
         RestoreOptions options;
@@ -407,6 +406,7 @@ void test_backup_and_restore() {
     fill(2);
     OK(backup(&manifest));
     UGARIT_CHECK(!manifest.pages_file.empty());
+    UGARIT_CHECK(compress ? manifest.pages_packed_bytes != 0U && manifest.pages_packed_bytes < manifest.pages_bytes / 2U : manifest.pages_packed_bytes == 0U);
     const std::string first = manifest.pages_file;
     fill(3);
     db->checkpoint();
@@ -434,16 +434,33 @@ void test_backup_and_restore() {
         expect(*db, 6, 5U);
         db.reset();
     }
-    // A changed byte in the copy of the pages
+    // A changed byte in the copy of the pages, wherever it is, and a copy that is too short
     std::unique_ptr<FileHandle> file;
     OK(fs.open("/backup/" + manifest.pages_file, {.read = true, .write = true}, &file));
-    std::uint8_t byte = 0;
-    OK(file->pread(5000U, &byte, 1U));
-    byte ^= 1U;
-    OK(file->pwrite(5000U, &byte, 1U));
+    std::uint64_t size = 0;
+    OK(file->file_size(&size));
+    UGARIT_CHECK(size == (compress ? manifest.pages_packed_bytes : manifest.pages_bytes));
+    for (const std::uint64_t place : {std::uint64_t{0}, std::uint64_t{9}, std::uint64_t{20}, std::uint64_t{33}, std::uint64_t{45}, std::uint64_t{49}, std::uint64_t{53}, std::uint64_t{60},
+                                      size / 2U, size - 1U}) {
+        std::uint8_t byte = 0;
+        OK(file->pread(place, &byte, 1U));
+        byte ^= 1U;
+        OK(file->pwrite(place, &byte, 1U));
+        const auto code = BackupStore::verify(fs, "/backup", &passphrase, nullptr).code;
+        UGARIT_CHECK(code == UGARIT_ERR_CORRUPTION || (compress && place == 9U && code == UGARIT_ERR_KEY_MISMATCH));
+        UGARIT_CHECK(BackupStore::restore(fs, "/backup", kDir, &passphrase, at(4U), &result).code == code);
+        byte ^= 1U;
+        OK(file->pwrite(place, &byte, 1U));
+    }
+    OK(BackupStore::verify(fs, "/backup", &passphrase, nullptr));
+    OK(file->truncate(size - 1U));
     UGARIT_CHECK(BackupStore::verify(fs, "/backup", &passphrase, nullptr).code == UGARIT_ERR_CORRUPTION);
-    UGARIT_CHECK(BackupStore::restore(fs, "/backup", kDir, &passphrase, at(4U), &result).code == UGARIT_ERR_CORRUPTION);
     expect(*std::make_unique<Db>(fs), 6, 5U);
+}
+
+void test_backup_and_restore() {
+    std::cout << "[C6] test_backup_and_restore\n";
+    for (const bool compress : {true, false}) check_backup_and_restore(compress);
 }
 
 // Without new commits a checkpoint can still move the data and make the file smaller.

@@ -12,6 +12,8 @@
 #include "ugarit/framework/crypto_openssl.h"
 #include "ugarit/framework/manifest.hpp"
 
+#include "page_pack.hpp"
+
 namespace ugarit::framework {
 
 namespace {
@@ -316,6 +318,7 @@ std::string serialize_backup_manifest_body(const BackupManifest &bm) {
         os << "  \"pages_file\": \"" << json_escape(bm.pages_file) << "\",\n";
         os << "  \"pages_sha256\": \"" << json_escape(bm.pages_sha256) << "\",\n";
         os << "  \"pages_bytes\": " << bm.pages_bytes << ",\n";
+        if (bm.pages_packed_bytes != 0U) os << "  \"pages_zstd_bytes\": " << bm.pages_packed_bytes << ",\n";
     }
     os << "  \"last_durable_lsn\": " << bm.last_durable_lsn << ",\n";
     os << "  \"active_key_id\": " << bm.active_key_id << ",\n";
@@ -442,6 +445,10 @@ Status parse_backup_manifest(const std::string &json, BackupManifest *out) {
             if (!parse_json_string(json, &pos, &bm.pages_sha256)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad pages_sha256");
         } else if (key == "pages_bytes") {
             if (!parse_json_u64(json, &pos, &bm.pages_bytes)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad pages_bytes");
+        } else if (key == "pages_zstd_bytes") {
+            if (!parse_json_u64(json, &pos, &bm.pages_packed_bytes) || bm.pages_packed_bytes == 0U) {
+                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad pages_zstd_bytes");
+            }
         } else if (key == "last_durable_lsn") {
             if (!parse_json_u64(json, &pos, &bm.last_durable_lsn)) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Bad last_durable_lsn");
         } else if (key == "active_key_id") {
@@ -886,8 +893,32 @@ Status open_backup(FileSystem &fs, const std::string &backup_dir, KeyProvider *k
     return Status::Ok();
 }
 
-Status read_backup_checkpoint(FileSystem &fs, const std::string &backup_dir, const BackupManifest &bm,
+// Reads the page file of a backup and checks it. With a folder it also writes it there.
+Status read_backup_pages(FileSystem &fs, const std::string &backup_dir, const OpenedBackup &backup, const std::string &dir, const std::string &filename) {
+    const BackupManifest &bm = backup.bm;
+    const std::string path = join_path(backup_dir, bm.pages_file);
+    PagePackResult read;
+    Status st;
+    if (bm.pages_packed_bytes == 0U) {
+        st = hash_or_copy_file(fs, path, dir, filename, &read.sha256_hex, &read.bytes);
+    } else {
+        const auto key = [&](std::uint32_t id, std::string_view purpose, PageKey *out) {
+            const auto master = backup.keys.find(id);
+            if (master == backup.keys.end()) return Status::Error(UGARIT_ERR_KEY_MISMATCH, StatusDetail::KEY_NOT_FOUND, "The backup has no key " + std::to_string(id));
+            out->id = id;
+            return LocalKeyStore::derive_data_key(master->second, bm.db_uuid, purpose, &out->bytes);
+        };
+        st = unpack_pages(fs, path, dir, filename, bm.db_uuid, key, &read);
+    }
+    if (st.ok() && (read.sha256_hex != bm.pages_sha256 || read.bytes != bm.pages_bytes || read.packed_bytes != bm.pages_packed_bytes)) {
+        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup page file SHA-256 mismatch");
+    }
+    return st;
+}
+
+Status read_backup_checkpoint(FileSystem &fs, const std::string &backup_dir, const OpenedBackup &backup,
                               std::vector<std::uint8_t> *out) {
+    const BackupManifest &bm = backup.bm;
     out->clear();
     if (bm.checkpoint_lsn == 0U || bm.checkpoint_file.empty()) return Status::Ok();
     Status st = read_entire_file(fs, join_path(backup_dir, bm.checkpoint_file), out);
@@ -897,14 +928,7 @@ Status read_backup_checkpoint(FileSystem &fs, const std::string &backup_dir, con
     if (!st.ok() || sha != bm.checkpoint_sha256) {
         return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup checkpoint SHA-256 mismatch");
     }
-    if (bm.pages_file.empty()) return Status::Ok();
-    std::uint64_t bytes = 0;
-    st = hash_or_copy_file(fs, join_path(backup_dir, bm.pages_file), {}, {}, &sha, &bytes);
-    if (!st.ok()) return st;
-    if (sha != bm.pages_sha256 || bytes != bm.pages_bytes) {
-        return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "Backup page file SHA-256 mismatch");
-    }
-    return Status::Ok();
+    return bm.pages_file.empty() ? Status::Ok() : read_backup_pages(fs, backup_dir, backup, {}, {});
 }
 
 // A log file that a restore reads.
@@ -1260,8 +1284,24 @@ Status BackupStore::create_backup(FileSystem &fs,
         if (manifest.format_version == 2U) {
             // With its own name, so that an earlier backup in the folder is whole until this one is.
             const std::string name = "pages-" + std::to_string(manifest.generation_id) + "-" + std::to_string(manifest.checkpoint_lsn) + ".dat";
-            st = hash_or_copy_file(fs, join_path(source_data_dir, CheckpointStore::format_pages_filename(manifest.generation_id)),
-                                   backup_dir, name, &bm.pages_sha256, &bm.pages_bytes);
+            const std::string pages = join_path(source_data_dir, CheckpointStore::format_pages_filename(manifest.generation_id));
+            if (opts.compress) {
+                const auto key = [&](std::uint32_t id, std::string_view purpose, PageKey *out) {
+                    std::array<std::uint8_t, 32> master{};
+                    Status found = keystore.get_master_key(id, &master);
+                    if (found.ok()) found = LocalKeyStore::derive_data_key(master, manifest.db_uuid, purpose, &out->bytes);
+                    ugarit_crypto_cleanse(master.data(), master.size());
+                    out->id = id;
+                    return found;
+                };
+                PagePackResult packed;
+                st = pack_pages(fs, pages, backup_dir, name, manifest.db_uuid, manifest.active_key_id, key, &packed);
+                bm.pages_sha256 = packed.sha256_hex;
+                bm.pages_bytes = packed.bytes;
+                bm.pages_packed_bytes = packed.packed_bytes;
+            } else {
+                st = hash_or_copy_file(fs, pages, backup_dir, name, &bm.pages_sha256, &bm.pages_bytes);
+            }
             if (!st.ok()) return st;
             bm.pages_file = name;
         }
@@ -1402,7 +1442,7 @@ Status BackupStore::restore(FileSystem &fs,
 
     // Verify everything BEFORE touching target_data_dir.
     std::vector<std::uint8_t> ck_payload;
-    st = read_backup_checkpoint(fs, backup_dir, bm, &ck_payload);
+    st = read_backup_checkpoint(fs, backup_dir, backup, &ck_payload);
     if (!st.ok()) return st;
     std::vector<LogFile> logs;
     std::uint64_t newest_gen = bm.source_generation_id;
@@ -1520,12 +1560,8 @@ Status BackupStore::restore(FileSystem &fs,
         staged_new_files.push_back(new_ck_file + ".sha256");
         if (!bm.pages_file.empty()) {
             const std::string name = CheckpointStore::format_pages_filename(new_gen);
-            std::string sha;
-            st = hash_or_copy_file(fs, join_path(backup_dir, bm.pages_file), target_data_dir, name + ".new", &sha, nullptr);
+            st = read_backup_pages(fs, backup_dir, backup, target_data_dir, name + ".new");
             if (!st.ok()) return st;
-            if (sha != bm.pages_sha256) {
-                return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "The page file changed during restore");
-            }
             staged_new_files.push_back(name);
         }
     }
@@ -1730,7 +1766,7 @@ Status BackupStore::verify(FileSystem &fs,
     Status st = open_backup(fs, backup_dir, kek_provider, &backup);
     if (!st.ok()) return st;
     std::vector<std::uint8_t> checkpoint;
-    st = read_backup_checkpoint(fs, backup_dir, backup.bm, &checkpoint);
+    st = read_backup_checkpoint(fs, backup_dir, backup, &checkpoint);
     if (!st.ok()) return st;
     std::vector<LogFile> logs;
     std::uint64_t generation = 0, last_commit_us = 0;

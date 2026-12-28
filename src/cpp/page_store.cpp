@@ -9,33 +9,22 @@
 #include "ugarit/framework/crypto_openssl.h"
 #include "ugarit/framework/lz.hpp"
 
+#include "page_format.hpp"
+
 namespace ugarit::framework {
 
 namespace {
 
+using namespace page_format;
+
 constexpr std::array<std::uint8_t, 8> kFileMagic = {'U', 'G', 'P', 'A', 'G', 'E', 'S', '2'};
-constexpr std::array<std::uint8_t, 4> kBlockMagic = {'U', 'G', 'P', 'G'};
-constexpr std::size_t kBlockHeader = 72U;
 constexpr std::size_t kNodeBytes = 16U * 1024U; // Of a full node before compression
 constexpr std::size_t kInlineValue = 2048U;     // Longer values get a block of their own.
-constexpr std::size_t kMaxValue = std::size_t{1} << 31U;
 constexpr unsigned kMaxLevel = 32U;
 
 constexpr std::uint8_t kNode = 1U;
 constexpr std::uint8_t kValue = 2U;
 constexpr std::uint8_t kFreeList = 3U;
-constexpr std::uint8_t kCompressed = 1U;
-constexpr std::uint8_t kEncrypted = 2U;
-
-template <typename T> void put_le(std::uint8_t *dst, T v) noexcept {
-    for (std::size_t i = 0; i < sizeof(T); ++i) dst[i] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(v) >> (8U * i));
-}
-
-template <typename T> T get_le(const std::uint8_t *src) noexcept {
-    std::uint64_t v = 0;
-    for (std::size_t i = 0; i < sizeof(T); ++i) v |= static_cast<std::uint64_t>(src[i]) << (8U * i);
-    return static_cast<T>(v);
-}
 
 template <typename T> void append_le(std::vector<std::uint8_t> &out, T v) {
     out.resize(out.size() + sizeof(T));

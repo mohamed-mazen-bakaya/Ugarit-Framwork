@@ -1,4 +1,6 @@
 #include "ugarit/framework/lz.hpp"
+#include "ugarit/framework/crypto_openssl.h"
+#include "ugarit/framework/zstd.hpp"
 #include "ugarit/framework/page_store.hpp"
 
 #include <algorithm>
@@ -134,6 +136,42 @@ void test_lz() {
         if (!raw.empty()) UGARIT_CHECK(!lz_decompress(packed, raw.size() - 1U, &back));
         UGARIT_CHECK(!lz_decompress(packed, raw.size() + 1U, &back));
     }
+}
+
+void test_zstd() {
+    std::cout << "[C6] test_zstd\n";
+    Random rng(2);
+    for (int round = 0; round < 1500; ++round) {
+        Bytes raw(rng() % 3000U);
+        const auto letters = 1U + rng() % 255U;
+        for (auto &b : raw) b = static_cast<std::uint8_t>(rng() % letters);
+        if (round % 7 == 0) raw.insert(raw.end(), 300000U, static_cast<std::uint8_t>(round));
+        const Bytes packed = zstd_compress(raw);
+        Bytes back;
+        UGARIT_CHECK(zstd_decompress(packed, raw.size(), &back) && back == raw);
+        UGARIT_CHECK(zstd_decompress(packed, raw.size() + 5000U, &back) && back == raw);
+        if (!raw.empty()) UGARIT_CHECK(!zstd_decompress(packed, raw.size() - 1U, &back));
+        // Two frames, and then one without its end
+        Bytes twice = packed;
+        twice.insert(twice.end(), packed.begin(), packed.end());
+        UGARIT_CHECK(zstd_decompress(twice, raw.size() * 2U, &back) && back.size() == raw.size() * 2U);
+        twice.pop_back();
+        UGARIT_CHECK(!zstd_decompress(twice, raw.size() * 2U, &back));
+        Bytes damaged = packed;
+        for (int i = 0; i < 3; ++i) damaged[rng() % damaged.size()] = static_cast<std::uint8_t>(rng());
+        if (zstd_decompress(damaged, 1U << 20U, &back)) UGARIT_CHECK(back.size() <= 1U << 20U);
+    }
+    Bytes back;
+    UGARIT_CHECK(!zstd_decompress({}, 100U, &back));
+    // Compressed backups are built again from the content, so lz_compress must give the same bytes in every version.
+    Bytes raw;
+    std::uint32_t state = 7U;
+    for (int i = 0; i < 200000; ++i) {
+        state = state * 1664525U + 1013904223U;
+        raw.push_back(static_cast<std::uint8_t>("ugarit db"[(state >> 24U) % (1U + (state >> 16U) % 9U)]));
+    }
+    const Bytes packed = lz_compress(raw);
+    UGARIT_CHECK(packed.size() == 145321U && ugarit_crc32c(0U, packed.data(), packed.size()) == 3930416392U);
 }
 
 template <std::uint64_t seed> void test_random_changes() {
@@ -473,6 +511,7 @@ void test_readers_and_writer() {
 int main(int argc, char **argv) {
     const std::pair<std::string, void (*)()> tests[] = {
         {"lz", test_lz},
+        {"zstd", test_zstd},
         {"random_changes_1", test_random_changes<1>},
         {"random_changes_2", test_random_changes<2>},
         {"random_changes_3", test_random_changes<3>},

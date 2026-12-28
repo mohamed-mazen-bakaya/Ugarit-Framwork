@@ -41,6 +41,14 @@ def get_dependencies() -> list[dict]:
             "description": "TLS 1.3, EVP SHA-256, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, AES-256-GCM, CSPRNG (Windows primary 4.1.1; Linux floor 3.5.10 / 3.0+)",
         },
         {
+            "id": "zstandard",
+            "name": "Zstandard",
+            "version": "1.6.0",
+            "license": "BSD-3-Clause",
+            "scope": "required",
+            "description": "Compression of backups, source in third_party/zstd",
+        },
+        {
             "id": "oasis-pkcs11-v3",
             "name": "OASIS PKCS#11 v3.0 C Headers",
             "version": "3.0",

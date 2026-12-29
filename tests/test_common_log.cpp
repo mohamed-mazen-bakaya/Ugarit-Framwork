@@ -53,7 +53,9 @@ struct Log : CommonLog {
     std::atomic<std::uint64_t> last{0};
 
     [[nodiscard]] std::uint64_t writable_term() const noexcept override { return term; }
-    void appended(std::uint64_t, std::uint64_t index) override { last = index; }
+    void appended(std::uint64_t, std::uint64_t index) override { // Threads can report out of order.
+        for (auto now = last.load(); now < index && !last.compare_exchange_weak(now, index);) {}
+    }
 };
 
 // One server without a network: log, checkpoint and pages

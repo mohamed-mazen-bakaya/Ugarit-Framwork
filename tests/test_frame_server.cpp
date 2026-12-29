@@ -1,4 +1,10 @@
 // A server and its clients over TLS 1.3, HTTP/1.1, and connections with a common key
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#include <aclapi.h>
+#endif
+
 #include "ugarit/framework/bytes.hpp"
 #include "ugarit/framework/frame_client.hpp"
 #include "ugarit/framework/frame_server.hpp"
@@ -43,6 +49,21 @@ void write_file(const std::string &path, BIO *bio) {
     BIO_free(bio);
 }
 
+void only_for_owner(const std::string &path) {
+#ifdef _WIN32
+    char user[] = "CURRENT_USER";
+    EXPLICIT_ACCESSA access{};
+    BuildExplicitAccessWithNameA(&access, user, GENERIC_ALL, SET_ACCESS, NO_INHERITANCE);
+    PACL acl = nullptr;
+    CHECK(SetEntriesInAclA(1U, &access, nullptr, &acl) == ERROR_SUCCESS);
+    std::string name = path;
+    CHECK(SetNamedSecurityInfoA(name.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS);
+    LocalFree(acl);
+#else
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+#endif
+}
+
 void make_certificate(const std::string &name, const char *use) {
     EVP_PKEY *key = EVP_EC_gen("P-256");
     X509 *x = X509_new();
@@ -70,7 +91,7 @@ void make_certificate(const std::string &name, const char *use) {
     CHECK(PEM_write_bio_X509(certificate, x) == 1 && PEM_write_bio_PrivateKey(secret, key, nullptr, nullptr, 0, nullptr, nullptr) == 1);
     write_file(folder + "/" + name + ".crt", certificate);
     write_file(folder + "/" + name + ".key", secret);
-    std::filesystem::permissions(folder + "/" + name + ".key", std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    only_for_owner(folder + "/" + name + ".key");
     X509_free(x);
     EVP_PKEY_free(key);
 }

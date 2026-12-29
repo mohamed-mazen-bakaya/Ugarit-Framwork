@@ -17,7 +17,7 @@ checkpoints. Replay and snapshot loading require a store with no active transact
 
 ## Data on pages
 
-Framework v12 keeps data in a file of pages (`PageStore`, `MvccStore::attach_pages()`), and in memory only what is in use.
+The framework keeps data in a file of pages (`PageStore`, `MvccStore::attach_pages()`), and in memory only what is in use.
 Blocks are compressed with an LZ method of the Framework and encrypted with AES-256-GCM. A checkpoint writes what
 has changed (`write_pages()`), while transactions go on, and can move blocks to make the file smaller or
 write everything again for a new key. `WalEngine::retire_old_keys()` then forgets the old ones. Keys and values in the log are encrypted too.
@@ -28,13 +28,13 @@ Zstandard 1.6.0 to programs that use the Framework. Its source is in `third_part
 
 ## Lists that follow the commits
 
-Framework v13 adds `MvccStore::append()`. A transaction adds values to a list under a prefix, and the commit gives them their keys,
+With `MvccStore::append()`, a transaction adds values to a list under a prefix, and the commit gives them their keys,
 which have the time of the commit. So a reader that goes on behind the last key it knows misses no value of a transaction that
 commits later.
 
 ## Several servers with the same data
 
-Framework v14 has the parts for a cluster of servers. `Raft` decides which server is the main one and which transactions
+The framework has the parts for a cluster of servers. `Raft` decides which server is the main one and which transactions
 are final, without threads, files and connections of its own. With `MvccStore::join_log()` every transaction is an entry
 of a common log, which has the same index on all servers: the main server waits with `commit()` until a majority has the
 entry on disk, and the others get it with `append_entries()` and `apply()`. The write-ahead log is this common log, so
@@ -42,28 +42,40 @@ nothing is written twice. `LogReader` reads older entries from its files for a s
 takes a full copy when the files do not go back so far. Writes on a server that is not the main one fail with
 `UGARIT_ERR_READ_ONLY`. A store that does not join a common log works as before.
 
-Since v15, a server can keep only some of the keys. A `Placement` says which ones, for each snapshot, and reads the
+A server can also keep only some of the keys. A `Placement` says which ones, for each snapshot, and reads the
 others from the servers that have them. `begin_at()` reads the state of an entry of the log, so all servers answer for the same moment,
 and `hold()` keeps the versions that others still need. All changes stay in the one common log, so a transaction
 that changes keys of several servers is there on all of them or on none.
 
+## The parts of a server for data
+
+The framework has what a database server needs and what has nothing to do with its language. All of it is C++ in `ugarit::framework`.
+
+- `StorageEngine` is a folder with a log, checkpoints, pages and keys: it opens and closes it, and does checkpoints, backups, the archive
+  of the log, the change of keys and the conversion of format 1. A database inherits from it and answers a few questions, such as
+  which log has to stay. `keep_log()` is for the thread that writes checkpoints in time.
+- `prepared::Transactions` holds transactions between the two phases of a commit, also after a crash. `removal::stage()` deletes large ranges in small steps.
+- `cluster::Cluster` keeps several servers with the same log together on top of `Raft`: votes, entries, copies, checksums and members.
+  `cluster::Places` divides the partitions of tables over them. `cluster::Layout` says which keys the rows of a partition have.
+- `net::FrameServer` is the server loop for frames or HTTP over TLS 1.3 with SCRAM. It asks its owner through `net::Service`.
+  `net::FrameClient` is the other side. `net::Connection` and `net::Listener` are for connections between servers and to others, and `http::Reader` reads requests.
+- `Scheduler`, `StatementLimits`, `MemoryBudget` and `SpillSpace` share out threads, time, memory and encrypted temporary files.
+- Small helpers are in `bytes.hpp`, `text.hpp`, `exact_sum.hpp`, `checked_arithmetic.hpp`, `recursion_guard.hpp` and `scram.hpp`.
+
 ## Bounded catalog maintenance
 
-Framework v7 includes ordered snapshot pages via
-MvccStore::scan_prefix_page(). Pages include the caller's pending writes.
+MvccStore::scan_prefix_page() gives ordered pages of a snapshot. Pages include the caller's pending writes.
 Catalog::detach_table() removes metadata under the existing schema fence.
 A consumer that uses detach_table() records cleanup in the same transaction
 and reclaims the retired table ID's key ranges separately. The existing
 Catalog::drop_table() still stages metadata and data deletion together.
-This release incorporates the tested v6.1.1 development snapshot. The
-v7 release tag and the 7.0.0 CMake and SBOM versions identify the release.
 
 ## SCRAM verifier lookup
 
 A bounded password derivation queue accepts database-owned provisioning work.
 One background worker executes admitted jobs and returns their status through a future.
 
-The v8 C++ API lets a SCRAM server session fetch an existing verifier from
+The C++ API lets a SCRAM server session fetch an existing verifier from
 an application-owned catalog. The caller supplies salt, iteration count and
 verifier keys. The existing in-memory store constructor continues to work.
 The C ABI is unchanged.

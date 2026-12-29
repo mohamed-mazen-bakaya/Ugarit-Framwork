@@ -26,6 +26,8 @@ std::string_view status_detail_name(StatusDetail detail) noexcept {
             return "LOCK_TIMEOUT";
         case StatusDetail::DEADLOCK:
             return "DEADLOCK";
+        case StatusDetail::CANCELLED:
+            return "CANCELLED";
     }
     return "UNKNOWN_DETAIL";
 }

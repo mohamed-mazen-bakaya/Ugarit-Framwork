@@ -169,6 +169,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/bytes.hpp",
+      "name": "include/ugarit/framework/bytes.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17cb23fb3b82a3fd6453f24c2281419450d88fcf5e3e0b3b2a1d8537e845ffc3"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/catalog.hpp",
       "name": "include/ugarit/framework/catalog.hpp",
       "version": "17.0.0",
@@ -176,6 +195,25 @@
         {
           "alg": "SHA-256",
           "content": "b5c9eb879a1a8ccf5857d4acf0732734454527028a85831969bf13fbdbbeafca"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/checked_arithmetic.hpp",
+      "name": "include/ugarit/framework/checked_arithmetic.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "96d2ec8d166168714e3c5a9e2eb6bf596a255090b99bb58ec5c3fe82bc703722"
         }
       ],
       "licenses": [
@@ -233,6 +271,25 @@
         {
           "alg": "SHA-256",
           "content": "5c407ad68c5e0bb53dd03b95e05bb1ce220c145d51513e0b8308490c6a4bf67d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/exact_sum.hpp",
+      "name": "include/ugarit/framework/exact_sum.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c50c0e75636f648dc331aa4bfb06f4af91dd0fa054c80e1281cdf93308d70748"
         }
       ],
       "licenses": [
@@ -397,6 +454,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/parallel.hpp",
+      "name": "include/ugarit/framework/parallel.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "724630ad398a17c02ccb614129f158716c148b6cd8e97ee0a5b227ec554338d0"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/pkcs11_min.h",
       "name": "include/ugarit/framework/pkcs11_min.h",
       "version": "17.0.0",
@@ -454,13 +530,127 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/recursion_guard.hpp",
+      "name": "include/ugarit/framework/recursion_guard.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f0a6783f26dc5f1431993d161bd6b0b523dfc3d1434c38b73cfc66c273f99427"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/scheduler.hpp",
+      "name": "include/ugarit/framework/scheduler.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d70b1305efca13aa17a6781fa89772298e8efdb4b743a63047eb5d4924141056"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/scram.hpp",
+      "name": "include/ugarit/framework/scram.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4c50aad418729ce51715136814dd0a90ccf032c12d02468dd13f565002104afa"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/spill_file.hpp",
+      "name": "include/ugarit/framework/spill_file.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9d9bd91e95eabb7ae5aac8ee835719ab74121c80b541b29c5b69c590e45d04cc"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/statement_limits.hpp",
+      "name": "include/ugarit/framework/statement_limits.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dfe5fd45c06b74368eeba48946b569151f494db9dddf2a20770fe73a8a67d48a"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/status.hpp",
       "name": "include/ugarit/framework/status.hpp",
       "version": "17.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "bf1325f9abe56312e60441a80666be107b99cab234487ffa657c6c8b8a0cb20e"
+          "content": "e26e6ae72fb6a1c8b5fe9230813acb11a40f873ea95dbfe8dceec928fd6bd888"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/text.hpp",
+      "name": "include/ugarit/framework/text.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d77f614ceac1f25b787f6a40bd947130c7357cd99daf084c51375de53b3acc55"
         }
       ],
       "licenses": [
@@ -688,7 +878,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "31920a70768a2a11710ee35f29c8377b7cbbea8a01f03454ffda619f83b31184"
+          "content": "b0307fe55da6f308bf0d2951456a6d1de99752cff9c25360db019eebcfd9d59f"
         }
       ],
       "licenses": [
@@ -1024,13 +1214,70 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/scheduler.cpp",
+      "name": "src/cpp/scheduler.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "881a5dec37420a52c5deb2cefdac309665ab0ad60b54d445ff6b8be679ab9861"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/scram.cpp",
+      "name": "src/cpp/scram.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4d1ffbf60d5eeb642ae3899feb2b587f8222ee57545d8de1cdb63f8d9abbdeed"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/spill_file.cpp",
+      "name": "src/cpp/spill_file.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "229c769db92ad070c5e2b7ca4fbe818b1f9b7deaaccbf9e9260eb013eca535fe"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/status.cpp",
       "name": "src/cpp/status.cpp",
       "version": "17.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0c8cb6944a3828537655daf69dfe4b16ddb3769710e4523f81b1bc9a3fe4fc17"
+          "content": "125e1adddfe9f5a1ceaba4f957a46b68d9b69e4b2bdb2060cde1365d8c973579"
         }
       ],
       "licenses": [

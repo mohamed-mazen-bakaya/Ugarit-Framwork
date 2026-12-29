@@ -21,7 +21,8 @@ enum class StatusDetail : std::uint32_t {
     KEK_UNAVAILABLE = 7,
     OUTCOME_UNKNOWN = 8,
     LOCK_TIMEOUT = 9,
-    DEADLOCK = 10
+    DEADLOCK = 10,
+    CANCELLED = 100 // The one who asked for the work does not want it any more.
 };
 
 [[nodiscard]] std::string_view status_detail_name(StatusDetail detail) noexcept;

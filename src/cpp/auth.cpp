@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "ugarit/framework/crypto_openssl.h"
+#include "ugarit/framework/scram.hpp"
+#include "ugarit/framework/text.hpp"
 
 namespace ugarit::framework {
 
@@ -15,82 +17,24 @@ inline constexpr std::size_t kMaxGatewayFieldBytes = 256U;
 inline constexpr std::size_t kMaxGatewayHeaderBytes = 1024U;
 
 std::string base64_encode(const std::uint8_t *data, std::size_t len) {
-    static constexpr char kB64[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve(((len + 2U) / 3U) * 4U);
-    for (std::size_t i = 0; i < len; i += 3U) {
-        std::uint32_t n = static_cast<std::uint32_t>(data[i]) << 16U;
-        if (i + 1U < len) n |= static_cast<std::uint32_t>(data[i + 1U]) << 8U;
-        if (i + 2U < len) n |= static_cast<std::uint32_t>(data[i + 2U]);
-        out.push_back(kB64[(n >> 18U) & 0x3FU]);
-        out.push_back(kB64[(n >> 12U) & 0x3FU]);
-        out.push_back((i + 1U < len) ? kB64[(n >> 6U) & 0x3FU] : '=');
-        out.push_back((i + 2U < len) ? kB64[n & 0x3FU] : '=');
-    }
-    return out;
+    return text::to_base64({reinterpret_cast<const char *>(data), len});
 }
 
 bool base64_decode(std::string_view in, std::vector<std::uint8_t> *out) {
-    if (in.size() % 4U != 0U) return false;
-    auto val = [](unsigned char c) -> int {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        if (c == '+') return 62;
-        if (c == '/') return 63;
-        return -1;
-    };
-    out->clear();
-    out->reserve((in.size() / 4U) * 3U);
-    for (std::size_t i = 0; i < in.size(); i += 4U) {
-        const bool p1 = (in[i + 2U] == '=');
-        const bool p2 = (in[i + 3U] == '=');
-        const int a = val(static_cast<unsigned char>(in[i]));
-        const int b = val(static_cast<unsigned char>(in[i + 1U]));
-        const int c = p1 ? 0 : val(static_cast<unsigned char>(in[i + 2U]));
-        const int d = p2 ? 0 : val(static_cast<unsigned char>(in[i + 3U]));
-        if (a < 0 || b < 0 || c < 0 || d < 0) return false;
-        if (p1 && !p2) return false;
-        if (p2 && i + 4U != in.size()) return false; // Only at the end
-        const std::uint32_t n = (static_cast<std::uint32_t>(a) << 18U) |
-                                (static_cast<std::uint32_t>(b) << 12U) |
-                                (static_cast<std::uint32_t>(c) << 6U) |
-                                static_cast<std::uint32_t>(d);
-        out->push_back(static_cast<std::uint8_t>((n >> 16U) & 0xFFU));
-        if (!p1) out->push_back(static_cast<std::uint8_t>((n >> 8U) & 0xFFU));
-        if (!p2) out->push_back(static_cast<std::uint8_t>(n & 0xFFU));
-    }
+    std::string bytes;
+    if (!text::from_base64(in, bytes)) return false;
+    out->assign(bytes.begin(), bytes.end());
     return true;
 }
 
 std::string to_lower_hex(const std::uint8_t *data, std::size_t len) {
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(len * 2U);
-    for (std::size_t i = 0; i < len; ++i) {
-        out.push_back(kHex[(data[i] >> 4U) & 0x0FU]);
-        out.push_back(kHex[data[i] & 0x0FU]);
-    }
-    return out;
+    return text::to_hex({reinterpret_cast<const char *>(data), len});
 }
 
 bool hex_to_bytes(std::string_view hex, std::vector<std::uint8_t> *out) {
-    if (hex.size() % 2U != 0U) return false;
-    out->clear();
-    out->reserve(hex.size() / 2U);
-    auto nib = [](char c, std::uint8_t *v) -> bool {
-        if (c >= '0' && c <= '9') { *v = static_cast<std::uint8_t>(c - '0'); return true; }
-        if (c >= 'a' && c <= 'f') { *v = static_cast<std::uint8_t>(10 + (c - 'a')); return true; }
-        if (c >= 'A' && c <= 'F') { *v = static_cast<std::uint8_t>(10 + (c - 'A')); return true; }
-        return false;
-    };
-    for (std::size_t i = 0; i < hex.size(); i += 2U) {
-        std::uint8_t hi = 0;
-        std::uint8_t lo = 0;
-        if (!nib(hex[i], &hi) || !nib(hex[i + 1U], &lo)) return false;
-        out->push_back(static_cast<std::uint8_t>((hi << 4U) | lo));
-    }
+    std::string bytes;
+    if (!text::from_hex(hex, bytes)) return false;
+    out->assign(bytes.begin(), bytes.end());
     return true;
 }
 
@@ -226,29 +170,14 @@ Status AuthUserStore::derive_verifiers(const std::string &password,
                                        std::uint32_t iterations,
                                        std::array<std::uint8_t, 32> *out_stored_key,
                                        std::array<std::uint8_t, 32> *out_server_key) {
-    std::array<std::uint8_t, 32> salted_pw{};
-    ugarit_status_t st = ugarit_crypto_pbkdf2_hmac_sha256(
-        password.data(), password.size(), salt.data(), salt.size(), iterations,
-        salted_pw.data(), salted_pw.size());
-    if (st != UGARIT_OK) {
-        ugarit_crypto_cleanse(salted_pw.data(), salted_pw.size());
-        return Status::Error(st, StatusDetail::NONE, "PBKDF2-HMAC-SHA-256 failed");
+    scram::Verifier verifier;
+    verifier.iterations = iterations;
+    verifier.salt = salt;
+    if (!scram::derive(password, verifier)) {
+        return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "Could not derive the password verifier");
     }
-
-    std::array<std::uint8_t, 32> client_key{};
-    Status cst = hmac_str(salted_pw.data(), "Client Key", &client_key);
-    Status sst = hmac_str(salted_pw.data(), "Server Key", out_server_key);
-    ugarit_crypto_cleanse(salted_pw.data(), salted_pw.size());
-    if (!cst.ok() || !sst.ok()) {
-        ugarit_crypto_cleanse(client_key.data(), client_key.size());
-        return !cst.ok() ? cst : sst;
-    }
-
-    st = ugarit_crypto_sha256(client_key.data(), client_key.size(), out_stored_key->data());
-    ugarit_crypto_cleanse(client_key.data(), client_key.size());
-    if (st != UGARIT_OK) {
-        return Status::Error(st, StatusDetail::NONE, "SHA-256 failed");
-    }
+    *out_stored_key = verifier.stored_key;
+    *out_server_key = verifier.server_key;
     return Status::Ok();
 }
 

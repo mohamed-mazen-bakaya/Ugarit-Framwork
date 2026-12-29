@@ -91,10 +91,12 @@ struct Db {
     }
 
     void checkpoint(bool compact = false) {
-        if (store->applied_wal_lsn() == wal->manifest().checkpoint_lsn) {
+        // Read once, because other threads can write meanwhile.
+        const std::uint64_t applied = store->applied_wal_lsn();
+        if (applied == wal->manifest().checkpoint_lsn) {
             // The root on disk stays the newest one.
             PageCheckpoint same;
-            same.wal_lsn = store->applied_wal_lsn();
+            same.wal_lsn = applied;
             UGARIT_CHECK(CheckpointStore::create_checkpoint(fs, folder, same.wal_lsn, same.encode(), nullptr, wal.get()).code == UGARIT_ERR_ALREADY_EXISTS);
             return;
         }

@@ -245,6 +245,44 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/cluster.hpp",
+      "name": "include/ugarit/framework/cluster.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd4310851ac873c1f9d4603919aae22d48ace183ccc028c9245ecb4446cd4fb5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/cluster_config.hpp",
+      "name": "include/ugarit/framework/cluster_config.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fb0f074977b2fa773dfb7ea05fa0c75a49cd975d154ae626e36f018d18800537"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/cpu_features.h",
       "name": "include/ugarit/framework/cpu_features.h",
       "version": "17.0.0",
@@ -556,6 +594,25 @@
         {
           "alg": "SHA-256",
           "content": "599b3a48ba0b8d8a25337e6bdeacfebfe4df5f0768605d27a0bbb2a785a9244a"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/placement.hpp",
+      "name": "include/ugarit/framework/placement.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a412683472f611f4f350d539ae3b1317c0946acc039bd6a3d277c01933eb375"
         }
       ],
       "licenses": [
@@ -1119,6 +1176,101 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/cluster.cpp",
+      "name": "src/cpp/cluster.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "34378fb132c1f5ddd5847e794da22f71e697c4d0d9c4f9ef1209f4ad9060f6be"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/cluster_balance.cpp",
+      "name": "src/cpp/cluster_balance.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e0f3d2a59c3cd96fd19b62f234491ab3d558dcf312562a25709ac4eaf99dea43"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/cluster_fragments.cpp",
+      "name": "src/cpp/cluster_fragments.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "edfaaad6b54b1c6db2a189bc57abe882e4937faa8b764ace4f1ddce7ecf00d4a"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/cluster_messages.hpp",
+      "name": "src/cpp/cluster_messages.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "202bd64270b9a0fc518bd72a8b95bb1db4cb73f7a53605e383b21dbae6a5f97d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/cluster_parts.hpp",
+      "name": "src/cpp/cluster_parts.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3291bccb77bc719ee6e5e333204cd55f6bbadcfb76376a566574085c51801b32"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/fault_filesystem.cpp",
       "name": "src/cpp/fault_filesystem.cpp",
       "version": "17.0.0",
@@ -1430,6 +1582,25 @@
         {
           "alg": "SHA-256",
           "content": "4c6735766e847f9eed19f44149261d42121650c74e28fc5d8042e0efb3091fdc"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/placement.cpp",
+      "name": "src/cpp/placement.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "527db0e8dfa0ffc4f018199f48b7f6c8e88bda643c87d4640320ea99e107ed18"
         }
       ],
       "licenses": [

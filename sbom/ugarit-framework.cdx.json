@@ -587,6 +587,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/prepared.hpp",
+      "name": "include/ugarit/framework/prepared.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d4ae2f28307b8304f1724761adcadae541f835674c0914da9b5410fb58e4aa68"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/raft.hpp",
       "name": "include/ugarit/framework/raft.hpp",
       "version": "17.0.0",
@@ -613,6 +632,25 @@
         {
           "alg": "SHA-256",
           "content": "f0a6783f26dc5f1431993d161bd6b0b523dfc3d1434c38b73cfc66c273f99427"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/removal.hpp",
+      "name": "include/ugarit/framework/removal.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b471b6c9d1be542a287fefeca949f38ea029b7b9c545fd57cfbbdebff141d0a2"
         }
       ],
       "licenses": [
@@ -1404,6 +1442,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/prepared.cpp",
+      "name": "src/cpp/prepared.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "93e794612e12d87493101e892ca9dc7d8d1ca48a5b1a6aa51394e6235063ccd4"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/raft.cpp",
       "name": "src/cpp/raft.cpp",
       "version": "17.0.0",
@@ -1411,6 +1468,25 @@
         {
           "alg": "SHA-256",
           "content": "3a73b73d7a86e280d675d5ffe69a871b1b006758d2bd76c2fad19991a2bec7c7"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/removal.cpp",
+      "name": "src/cpp/removal.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f027ac2e9f2208a3a5f0e6b6658facf8b0bffb5eb47d348acd770d3266d5c024"
         }
       ],
       "licenses": [

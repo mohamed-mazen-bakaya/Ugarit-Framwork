@@ -748,6 +748,11 @@ Status Cluster::send_copy(Peer &peer, net::Connection &connection, std::uint64_t
     const auto index = tx.snapshot_ts();
     const auto of = host_.store->term_at(index);
     if (!of) return error(UGARIT_ERR_WRITE_BUSY, "The log has gone on");
+    {
+        // The copy takes the place of its log. Entries that it has confirmed count for the majority, so they must be in the copy.
+        const std::lock_guard lock(mu_);
+        if (raft_->stored_by(peer.raft_name) > index) return error(UGARIT_ERR_WRITE_BUSY, "The server " + peer.member.name + " has entries that are not final yet");
+    }
     // The server gets what it keeps, wherever that is now.
     const auto placed = host_.places->at(index);
     for (const auto &[_, table] : placed->tables) {
@@ -825,7 +830,7 @@ Status Cluster::send_copy(Peer &peer, net::Connection &connection, std::uint64_t
     const std::lock_guard lock(mu_);
     const auto now = Clock::now();
     raft_->entries_answered(peer.raft_name, {term, index, *of, 0U}, term, true, index, sent, now);
-    peer.needs_copy = false;
+    if (std::exchange(peer.needs_copy, false)) peer.repaired = index;
     peer.check_index = 0U;
     peer.problem.clear();
     publish_locked(now);
@@ -1213,7 +1218,7 @@ void Cluster::compare_checks_locked(Clock::time_point now) {
     for (const auto &peer : peers_) {
         if (peer->stop || peer->member.id.empty()) continue;
         if (peer->check_index == check_index_) ++servers[peer->check_sum];
-        else if (!peer->copying && !peer->needs_copy && now - peer->contact < 2 * config_.election_time) return; // It still reads.
+        else if (!peer->copying && !peer->needs_copy && peer->repaired < check_index_ && now - peer->contact < 2 * config_.election_time) return; // It still reads.
     }
     compared_ = check_index_;
     const auto at = " at entry " + std::to_string(check_index_);
@@ -1542,7 +1547,7 @@ Status Cluster::run_command(const std::vector<std::string> &words, std::string &
         const auto summed = [&] {
             const auto now = Clock::now();
             return check_index_ >= index && std::all_of(peers_.begin(), peers_.end(), [&](const auto &p) {
-                return p->stop || p->member.id.empty() || p->check_index >= index || p->copying || now - p->contact >= 2 * config_.election_time;
+                return p->stop || p->member.id.empty() || p->check_index >= index || p->repaired >= index || p->copying || now - p->contact >= 2 * config_.election_time;
             });
         };
         const auto until = Clock::now() + 50s;
@@ -1550,7 +1555,7 @@ Status Cluster::run_command(const std::vector<std::string> &words, std::string &
         text = config_.name + " " + (check_index_ >= index ? check_sum_ : "not finished") + "\n";
         for (const auto &peer : peers_) {
             if (peer->stop) continue;
-            const auto result = peer->copying || peer->needs_copy ? std::string("different, gets a new copy") : peer->check_index < index ? std::string("not finished") : peer->check_sum;
+            const auto result = peer->copying || peer->needs_copy || (peer->check_index < index && peer->repaired >= index) ? std::string("different, gets a new copy") : peer->check_index < index ? std::string("not finished") : peer->check_sum;
             text += peer->member.name + " " + result + "\n";
         }
         answer = text;

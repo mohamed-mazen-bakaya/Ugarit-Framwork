@@ -47,6 +47,7 @@ struct Cluster::Peer {
     std::map<std::string, std::string> check_parts;
     bool copying = false;
     bool needs_copy = false;
+    std::uint64_t repaired = 0; // The entry up to which it got other data, because its own were wrong
     std::uint64_t copy_index = 0;
     std::jthread beats, entries; // Last, so that they end first
 };

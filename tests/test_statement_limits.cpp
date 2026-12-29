@@ -3,6 +3,7 @@
 #include "ugarit/framework/parallel.hpp"
 #include "ugarit/framework/spill_file.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>

@@ -3,6 +3,7 @@
 #include "ugarit/framework/cluster.hpp"
 #include "ugarit/framework/storage_engine.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -320,7 +321,10 @@ int main() {
     write(row_key(2U, 7), "changed");
     for (const auto &one : all) {
         until("the last change", [&] { return one->read(row_key(2U, 7)) == "changed"; });
-        CHECK(one->count("row/") == 200U && !one->places().newest()->absent(one->places().self()).empty());
+        CHECK(one->count("row/") == 200U);
+        // At first one server can have all of them. The next rounds even that out.
+        until("the even division", [&] { return !one->places().newest()->absent(one->places().self()).empty(); });
+        CHECK(one->count("row/") == 200U);
     }
     CHECK(cluster::ask(all[2]->address(), key, {"check"}, answer).ok());
     std::set<std::string> sums;

@@ -720,6 +720,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/storage_engine.hpp",
+      "name": "include/ugarit/framework/storage_engine.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "194dd2b12ed5a62ee72e18e2336f0f711467da25ceaca4b996169c9a4dc6f187"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/text.hpp",
       "name": "include/ugarit/framework/text.hpp",
       "version": "17.0.0",
@@ -1487,6 +1506,25 @@
         {
           "alg": "SHA-256",
           "content": "125e1adddfe9f5a1ceaba4f957a46b68d9b69e4b2bdb2060cde1365d8c973579"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/storage_engine.cpp",
+      "name": "src/cpp/storage_engine.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1cfa15691af04c1398133916636e63ff4d168fc123f81f55e876fcc2687fa9ab"
         }
       ],
       "licenses": [

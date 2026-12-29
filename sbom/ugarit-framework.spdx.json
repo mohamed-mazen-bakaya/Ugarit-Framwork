@@ -475,6 +475,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-ef46adbbb425cead",
+      "fileName": "include/ugarit/framework/storage_engine.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "194dd2b12ed5a62ee72e18e2336f0f711467da25ceaca4b996169c9a4dc6f187"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-dd88970865915580",
       "fileName": "include/ugarit/framework/text.hpp",
       "checksums": [
@@ -967,6 +979,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-fec28cadc9bcf363",
+      "fileName": "src/cpp/storage_engine.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "1cfa15691af04c1398133916636e63ff4d168fc123f81f55e876fcc2687fa9ab"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-d2c578a0bbb68e0f",
       "fileName": "src/cpp/tls_context.cpp",
       "checksums": [
@@ -1226,6 +1250,11 @@
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-ef46adbbb425cead"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-dd88970865915580"
     },
     {
@@ -1427,6 +1456,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-6acd9252b9fee4ef"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-fec28cadc9bcf363"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

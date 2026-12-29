@@ -3,6 +3,8 @@
 #endif
 
 #include "ugarit/framework/crypto_openssl.h"
+
+#include "tls_context.h"
 #include "crc32c_tables.h"
 
 #include <openssl/bio.h>
@@ -17,10 +19,6 @@
 
 #include <limits.h>
 #include <stdlib.h>
-
-struct ugarit_tls_ctx {
-    SSL_CTX *ssl_ctx;
-};
 
 ugarit_status_t ugarit_crypto_sha256(
     const uint8_t *data,
@@ -294,122 +292,6 @@ uint32_t ugarit_crc32c(uint32_t init_crc, const uint8_t *data, size_t len) {
         ++i;
     }
     return ~crc;
-}
-
-ugarit_status_t ugarit_tls_server_ctx_create(
-    const char *cert_pem_path,
-    const char *key_pem_path,
-    const char *client_ca_pem_path,
-    ugarit_tls_client_auth_t client_auth,
-    ugarit_tls_ctx_t **out_ctx) {
-    if (!cert_pem_path || !key_pem_path || !out_ctx) {
-        return UGARIT_ERR_INVALID_ARG;
-    }
-    *out_ctx = nullptr;
-
-    SSL_CTX *ssl_ctx = SSL_CTX_new(TLS_server_method());
-    if (!ssl_ctx) {
-        return UGARIT_ERR_TLS;
-    }
-
-    if (SSL_CTX_set_min_proto_version(ssl_ctx, TLS1_3_VERSION) != 1 ||
-        SSL_CTX_set_max_proto_version(ssl_ctx, TLS1_3_VERSION) != 1 ||
-        SSL_CTX_set_max_early_data(ssl_ctx, 0) != 1) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_TLS;
-    }
-
-    if (SSL_CTX_use_certificate_chain_file(ssl_ctx, cert_pem_path) != 1 ||
-        SSL_CTX_use_PrivateKey_file(ssl_ctx, key_pem_path, SSL_FILETYPE_PEM) != 1 ||
-        SSL_CTX_check_private_key(ssl_ctx) != 1) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_TLS;
-    }
-
-    if (client_auth != UGARIT_TLS_CLIENT_AUTH_NONE) {
-        if (!client_ca_pem_path || SSL_CTX_load_verify_locations(ssl_ctx, client_ca_pem_path, NULL) != 1) {
-            SSL_CTX_free(ssl_ctx);
-            return UGARIT_ERR_TLS;
-        }
-        int mode = SSL_VERIFY_PEER;
-        if (client_auth == UGARIT_TLS_CLIENT_AUTH_REQUIRED) {
-            mode |= SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
-        }
-        SSL_CTX_set_verify(ssl_ctx, mode, NULL);
-    } else {
-        SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_NONE, NULL);
-    }
-
-    SSL_CTX_set_mode(ssl_ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-    SSL_CTX_set_options(ssl_ctx, SSL_OP_NO_TICKET);
-
-    ugarit_tls_ctx_t *wrap = (ugarit_tls_ctx_t *)calloc(1, sizeof(ugarit_tls_ctx_t));
-    if (!wrap) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_IO;
-    }
-    wrap->ssl_ctx = ssl_ctx;
-    *out_ctx = wrap;
-    return UGARIT_OK;
-}
-
-ugarit_status_t ugarit_tls_client_ctx_create(
-    const char *ca_pem_path,
-    const char *client_cert_pem_path,
-    const char *client_key_pem_path,
-    ugarit_tls_ctx_t **out_ctx) {
-    if (!ca_pem_path || !out_ctx) {
-        return UGARIT_ERR_INVALID_ARG;
-    }
-    *out_ctx = nullptr;
-
-    SSL_CTX *ssl_ctx = SSL_CTX_new(TLS_client_method());
-    if (!ssl_ctx) {
-        return UGARIT_ERR_TLS;
-    }
-
-    if (SSL_CTX_set_min_proto_version(ssl_ctx, TLS1_3_VERSION) != 1 ||
-        SSL_CTX_set_max_proto_version(ssl_ctx, TLS1_3_VERSION) != 1) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_TLS;
-    }
-
-    if (SSL_CTX_load_verify_locations(ssl_ctx, ca_pem_path, NULL) != 1) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_TLS;
-    }
-    SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, NULL);
-
-    if (client_cert_pem_path && client_key_pem_path) {
-        if (SSL_CTX_use_certificate_chain_file(ssl_ctx, client_cert_pem_path) != 1 ||
-            SSL_CTX_use_PrivateKey_file(ssl_ctx, client_key_pem_path, SSL_FILETYPE_PEM) != 1 ||
-            SSL_CTX_check_private_key(ssl_ctx) != 1) {
-            SSL_CTX_free(ssl_ctx);
-            return UGARIT_ERR_TLS;
-        }
-    }
-
-    SSL_CTX_set_mode(ssl_ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-    SSL_CTX_set_options(ssl_ctx, SSL_OP_NO_TICKET);
-
-    ugarit_tls_ctx_t *wrap = (ugarit_tls_ctx_t *)calloc(1, sizeof(ugarit_tls_ctx_t));
-    if (!wrap) {
-        SSL_CTX_free(ssl_ctx);
-        return UGARIT_ERR_IO;
-    }
-    wrap->ssl_ctx = ssl_ctx;
-    *out_ctx = wrap;
-    return UGARIT_OK;
-}
-
-void ugarit_tls_ctx_destroy(ugarit_tls_ctx_t *ctx) {
-    if (!ctx) {
-        return;
-    }
-    if (ctx->ssl_ctx) {
-        SSL_CTX_free(ctx->ssl_ctx);
-    }
-    free(ctx);
 }
 
 ugarit_status_t ugarit_tls_verify_loopback_handshake(

@@ -175,7 +175,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "17cb23fb3b82a3fd6453f24c2281419450d88fcf5e3e0b3b2a1d8537e845ffc3"
+          "content": "0f4190ceeb0eda23037feeb8377e77b727371eab6d872dbc423a7b5b2cf30e43"
         }
       ],
       "licenses": [
@@ -321,6 +321,63 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/frame_client.hpp",
+      "name": "include/ugarit/framework/frame_client.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9319cfd483100363a49fa3c67a97da17aff105389c182d0150018a6e7f134d33"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/frame_server.hpp",
+      "name": "include/ugarit/framework/frame_server.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "25430f0836f85e82e74f4cd28c1ea3e81b0b58e15cff5bdde4bfb6a2a6dd0d20"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/http.hpp",
+      "name": "include/ugarit/framework/http.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d8b48874b3954dd0151187069e53be89f7a73ea6d3947da82f5886f3809de136"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/iouring_filesystem.hpp",
       "name": "include/ugarit/framework/iouring_filesystem.hpp",
       "version": "17.0.0",
@@ -423,6 +480,25 @@
         {
           "alg": "SHA-256",
           "content": "fad84fbfb575ae5675d05c84ff4d7ad98358eea9dde3c5f5cde11fe1fb4289a4"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/network.hpp",
+      "name": "include/ugarit/framework/network.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2dd1daac12a5c12f1d30df2fd73f81d0bbbbc1a22413de23ae806e50994729d"
         }
       ],
       "licenses": [
@@ -726,7 +802,26 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ecdd1ebd162d8c4ffc90d859c99b21c68129731229808c5c8dd46646cba9f28a"
+          "content": "397075a1c552574265e7d36fd815fce844d9961c12d74f5812c07a34a931c6a1"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/wire_message.hpp",
+      "name": "include/ugarit/framework/wire_message.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "86e7764efa8e650b3142f4c1beff0b9dde98fbe8726d2d987a27ca3786836f53"
         }
       ],
       "licenses": [
@@ -821,7 +916,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "87bffe6dae9135579468ed848c9bb5a4cfd1e766e6d87ed0f162429177048747"
+          "content": "338c9a06e4726b215084b101de79982bd02aa8aa0f9bc9ce3e95c2bf79fdc4e1"
         }
       ],
       "licenses": [
@@ -841,6 +936,25 @@
         {
           "alg": "SHA-256",
           "content": "3afe90b02f4b7dc5eb1583eeaf60836f3189ffc9fce6ac12096dccad946da43b"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/c/tls_context.h",
+      "name": "src/c/tls_context.h",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3cea8fab5356b5a9ae29ed969d4569d182d92c991a79fe2510700c74f119eb30"
         }
       ],
       "licenses": [
@@ -967,6 +1081,44 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/frame_client.cpp",
+      "name": "src/cpp/frame_client.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef901e42bb390b7ff44aef00850d222ea572f8dd30e4ad7bbd3a480b7281d6ed"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/frame_server.cpp",
+      "name": "src/cpp/frame_server.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "310f9b63d9a34d560677efabf69b140a7c78aeaea78144f4950ea0fc31a71865"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/host_filesystem.cpp",
       "name": "src/cpp/host_filesystem.cpp",
       "version": "17.0.0",
@@ -974,6 +1126,25 @@
         {
           "alg": "SHA-256",
           "content": "dffad76ed7a8763cd2e13954f83e3cd25823255588db5ead46a61f39451d7f81"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/http.cpp",
+      "name": "src/cpp/http.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6c3f108e4da5558623ab96c2493d11f783dc0a93d95c062d6f55835a3c25f99a"
         }
       ],
       "licenses": [
@@ -1119,6 +1290,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/network.cpp",
+      "name": "src/cpp/network.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a0013a345ed5d3c82f972df6bb42f66802ffcb09b6c113351c4151fecc6630f4"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/page_format.hpp",
       "name": "src/cpp/page_format.hpp",
       "version": "17.0.0",
@@ -1252,6 +1442,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/sockets.hpp",
+      "name": "src/cpp/sockets.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c7e04030fbb598263d3d29f55f02610f4bfad7fbdf52e9e7fbd632af60d48470"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/spill_file.cpp",
       "name": "src/cpp/spill_file.cpp",
       "version": "17.0.0",
@@ -1290,6 +1499,44 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/tls_context.cpp",
+      "name": "src/cpp/tls_context.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e69876cce06b643b635146dc7740f1b0d59f3185184d120a3db6074c4e49280"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/tls_context.hpp",
+      "name": "src/cpp/tls_context.hpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a039b2fd9587d05fc7e792a5d222a6caa189dbb86535abe144a579b370a37a6d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/wal.cpp",
       "name": "src/cpp/wal.cpp",
       "version": "17.0.0",
@@ -1297,6 +1544,25 @@
         {
           "alg": "SHA-256",
           "content": "b89542abb2b829d501adb41610bc840090380d63a8d552331b97e2301e3af871"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/wire_message.cpp",
+      "name": "src/cpp/wire_message.cpp",
+      "version": "17.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2175c70479ad8dfea7b6c57134ef3f6414008e66e5ae82e5bd147242a56714b"
         }
       ],
       "licenses": [

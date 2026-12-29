@@ -28,6 +28,9 @@ typedef enum ugarit_wire_msg_type {
     UGARIT_WIRE_MSG_AUTH_GATEWAY_HEADER = 5U,
     UGARIT_WIRE_MSG_QUERY = 16U,
     UGARIT_WIRE_MSG_RESULT = 17U,
+    /* Client to server, without a payload: stop the statement that runs. The server still sends
+     * one answer for each query. After the end of the statement it changes nothing. */
+    UGARIT_WIRE_MSG_CANCEL = 18U,
     UGARIT_WIRE_MSG_PING = 30U,
     UGARIT_WIRE_MSG_PONG = 31U,
     UGARIT_WIRE_MSG_ERROR = 255U

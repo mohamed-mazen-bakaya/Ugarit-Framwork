@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +47,25 @@ inline bool read_str(const Bytes &b, std::size_t &pos, std::string &s) {
     if (!read_u32(b, pos, len) || len > b.size() - pos) return false;
     s.assign(reinterpret_cast<const char *>(b.data() + pos), len);
     pos += len;
+    return true;
+}
+
+// In messages with clients, numbers have the high byte first.
+inline void write_be(Bytes &b, std::uint64_t v, unsigned width) {
+    while (width != 0U) b.push_back(static_cast<std::uint8_t>(v >> (8U * --width)));
+}
+
+inline bool read_be(std::span<const std::uint8_t> b, std::size_t &pos, std::uint64_t &v) {
+    if (b.size() - pos < 8U) return false;
+    v = 0;
+    for (unsigned i = 0; i < 8U; ++i) v = (v << 8U) | b[pos++];
+    return true;
+}
+
+inline bool read_be(std::span<const std::uint8_t> b, std::size_t &pos, std::uint32_t &v) {
+    if (b.size() - pos < 4U) return false;
+    v = 0;
+    for (unsigned i = 0; i < 4U; ++i) v = (v << 8U) | b[pos++];
     return true;
 }
 

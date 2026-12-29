@@ -85,6 +85,7 @@ if(UGARIT_REQUIRE_OPENSSL4)
 else()
     find_package(OpenSSL 3.0 REQUIRED)
 endif()
+find_package(Threads REQUIRED)
 
 add_library(ugarit_framework STATIC
     src/c/abi_core.c
@@ -114,6 +115,12 @@ add_library(ugarit_framework STATIC
     src/cpp/scram.cpp
     src/cpp/scheduler.cpp
     src/cpp/spill_file.cpp
+    src/cpp/network.cpp
+    src/cpp/http.cpp
+    src/cpp/tls_context.cpp
+    src/cpp/wire_message.cpp
+    src/cpp/frame_server.cpp
+    src/cpp/frame_client.cpp
 )
 
 add_library(ugarit::framework ALIAS ugarit_framework)
@@ -153,9 +160,9 @@ if(UGARIT_REQUIRE_OPENSSL4)
     target_compile_definitions(ugarit_framework PRIVATE UGARIT_HAS_OPENSSL4=1)
 endif()
 
-target_link_libraries(ugarit_framework PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+target_link_libraries(ugarit_framework PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
 if(WIN32)
-    target_link_libraries(ugarit_framework PRIVATE crypt32)
+    target_link_libraries(ugarit_framework PRIVATE ws2_32 advapi32 crypt32)
 elseif(UNIX)
     target_link_libraries(ugarit_framework PRIVATE ${CMAKE_DL_LIBS})
 endif()
@@ -424,14 +431,14 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
 
-    foreach(name helpers statement_limits)
+    foreach(name helpers statement_limits frame_server)
         add_executable(c11_${name}_test tests/test_${name}.cpp)
         set_target_properties(c11_${name}_test PROPERTIES
             CXX_STANDARD 20
             CXX_STANDARD_REQUIRED ON
             CXX_EXTENSIONS OFF
         )
-        target_link_libraries(c11_${name}_test PRIVATE ugarit_framework)
+        target_link_libraries(c11_${name}_test PRIVATE ugarit_framework OpenSSL::SSL OpenSSL::Crypto)
         target_compile_options(c11_${name}_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
         add_test(NAME c11_${name}_test COMMAND c11_${name}_test)
     endforeach()

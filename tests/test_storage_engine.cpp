@@ -1,9 +1,14 @@
 // The files, the log and the transactions of a database as one, and what an owner answers
 #include "ugarit/framework/storage_engine.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
+#include <mutex>
+#include <shared_mutex>
 #include <thread>
 
 using namespace ugarit::framework;
@@ -195,6 +200,47 @@ void test_owner() {
     CHECK(owner.open_with(cfg, false).ok() && owner.had_data && read(owner, "a") == "3");
 }
 
+// A statement that runs can wait for a reader that comes later, such as a part of a query from
+// another server. Whatever waits to have the database alone must let that reader in.
+void test_readers_while_waiting() {
+    struct Engine : StorageEngine {
+        std::shared_mutex &lifecycle() { return lifecycle_mu_; }
+    } engine;
+    CHECK(StorageEngine::init_fresh(config("alone", 1U)).ok() && engine.open(config("alone", 1U)).ok());
+    write(engine, "a", "1");
+    const auto lets_readers_in = [&](const std::string &name, const std::function<Status()> &work) {
+        std::shared_lock statement(engine.lifecycle());
+        std::atomic<bool> done{false};
+        Status status;
+        std::thread worker([&] {
+            status = work();
+            done = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // Now it waits.
+        CHECK(!done);
+        bool in = false;
+        std::thread reader([&] {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!in && std::chrono::steady_clock::now() < end) {
+                const std::shared_lock part(engine.lifecycle(), std::try_to_lock);
+                in = part.owns_lock();
+            }
+        });
+        reader.join();
+        statement.unlock();
+        worker.join();
+        if (!in || !status.ok()) std::cerr << name << ": " << status.format() << "\n";
+        CHECK(in && status.ok());
+    };
+    lets_readers_in("checkpoint", [&] { return engine.checkpoint(); });
+    lets_readers_in("sweep_orphans", [&] { OrphanSweepResult swept; return engine.sweep_orphans(0U, &swept); });
+    lets_readers_in("convert_storage", [&] { return engine.convert_storage(); });
+    lets_readers_in("rotate_wal_key", [&] { return engine.rotate_wal_key(); });
+    lets_readers_in("change_key", [&] { return engine.change_key(); });
+    lets_readers_in("protect_keystore", [&] { return engine.protect_keystore(std::make_shared<PassphraseKeyProvider>("a passphrase for the test", UGARIT_PBKDF2_MIN_ITERATIONS), "key"); });
+    lets_readers_in("close", [&] { return engine.close(); });
+}
+
 } // namespace
 
 int main() {
@@ -205,6 +251,7 @@ int main() {
     test_keys_backup_and_archive();
     test_upkeep();
     test_owner();
+    test_readers_while_waiting();
     std::filesystem::remove_all(root);
     return EXIT_SUCCESS;
 }

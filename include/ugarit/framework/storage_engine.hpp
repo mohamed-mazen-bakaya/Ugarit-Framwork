@@ -225,6 +225,10 @@ protected:
     // Statements pass through before they lock lifecycle_mu_. Whoever holds it
     // gets the exclusive lock once the running statements end.
     std::mutex gate_;
+    // Locks lifecycle_mu_ alone. It holds the gate and tries: a thread that waits in the
+    // lock itself can keep out readers that the running statements wait for, such as
+    // the parts of queries from other servers.
+    void lock_alone(std::unique_lock<std::shared_mutex> &lock);
 
     bool open_ = false;
     std::string data_dir_;

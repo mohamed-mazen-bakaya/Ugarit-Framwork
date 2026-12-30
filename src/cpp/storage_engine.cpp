@@ -57,6 +57,11 @@ StorageEngine::~StorageEngine() {
     reset_locked();
 }
 
+void StorageEngine::lock_alone(std::unique_lock<std::shared_mutex> &lock) {
+    const std::lock_guard gate(gate_);
+    while (!lock.try_lock()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
 void StorageEngine::reset_locked() noexcept {
     release_locked();
     if (store_) store_->attach_wal(nullptr);
@@ -293,9 +298,8 @@ Status StorageEngine::finish_locked() {
 
 Status StorageEngine::close() {
     const std::lock_guard backup(backup_mu_);
-    std::unique_lock gate(gate_); // Or new readers could keep it waiting
-    std::lock_guard lk(lifecycle_mu_);
-    gate.unlock(); // A worker that is joined below can wait for it.
+    std::unique_lock lk(lifecycle_mu_, std::defer_lock);
+    lock_alone(lk); // A worker that is joined below can wait for the gate.
     if (!open_) return Status::Ok();
     auto status = finish_locked();
     if (!status.ok()) return status;
@@ -509,8 +513,8 @@ Status StorageEngine::checkpoint(
     bool sweep_after) {
     const std::lock_guard backup(backup_mu_);
     {
-        const std::lock_guard gate(gate_); // Or new readers could keep it waiting
-        const std::lock_guard lock(lifecycle_mu_);
+        std::unique_lock lock(lifecycle_mu_, std::defer_lock);
+        lock_alone(lock);
         if (!open_ || !store_ || !store_->pages()) return checkpoint_locked(out_result, now_epoch_s, sweep_after);
         if (!wal_->is_poisoned()) {
             const auto cleanup = clean_locked();
@@ -560,7 +564,8 @@ Status StorageEngine::checkpoint_pages(
 
 Status StorageEngine::convert_storage() {
     const std::lock_guard backup(backup_mu_);
-    const std::lock_guard lock(lifecycle_mu_);
+    std::unique_lock lock(lifecycle_mu_, std::defer_lock);
+    lock_alone(lock);
     if (!open_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Database is not open");
     if (store_->pages()) return Status::Ok();
     if (store_->active_snapshot_count() != 0U) {
@@ -681,8 +686,8 @@ Status StorageEngine::checkpoint_locked(
 Status StorageEngine::sweep_orphans(
     std::uint64_t now_epoch_s,
     OrphanSweepResult *out_result) {
-    const std::lock_guard gate(gate_); // Or new readers could keep it waiting
-    std::lock_guard lk(lifecycle_mu_);
+    std::unique_lock lk(lifecycle_mu_, std::defer_lock);
+    lock_alone(lk);
     if (!open_ || !fs_) {
         return Status::Error(
             UGARIT_ERR_INVALID_ARG,
@@ -775,8 +780,8 @@ Status StorageEngine::create_backup(
 
 Status StorageEngine::rotate_wal_key(std::uint32_t *out_new_key_id) {
     const std::lock_guard backup(backup_mu_);
-    const std::lock_guard gate(gate_); // Or new readers could keep it waiting
-    std::lock_guard lk(lifecycle_mu_);
+    std::unique_lock lk(lifecycle_mu_, std::defer_lock);
+    lock_alone(lk);
     if (!open_ || !wal_) {
         return Status::Error(
             UGARIT_ERR_INVALID_ARG,
@@ -799,8 +804,8 @@ Status StorageEngine::change_key(std::uint32_t *out_new_key_id, bool *out_old_de
     const std::lock_guard backup(backup_mu_);
     auto status = Status::Ok();
     {
-        const std::lock_guard gate(gate_);
-        const std::lock_guard lock(lifecycle_mu_);
+        std::unique_lock lock(lifecycle_mu_, std::defer_lock);
+        lock_alone(lock);
         if (!open_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Database is not open");
         if (!store_->pages()) {
             return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE,
@@ -839,7 +844,8 @@ Status StorageEngine::change_key(std::uint32_t *out_new_key_id, bool *out_old_de
 
 Status StorageEngine::protect_keystore(std::shared_ptr<KeyProvider> protector, const std::string &key_id) {
     const std::lock_guard backup(backup_mu_);
-    const std::lock_guard lock(lifecycle_mu_);
+    std::unique_lock lock(lifecycle_mu_, std::defer_lock);
+    lock_alone(lock);
     if (!open_) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Database is not open");
     return ks_->protect_with(std::move(protector), key_id);
 }

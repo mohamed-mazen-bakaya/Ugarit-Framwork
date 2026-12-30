@@ -378,6 +378,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/components.hpp",
+      "name": "include/ugarit/framework/components.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "defa6f8ce974021223305cc9107bc4aca81f5e6a01e6995ae431a04507c24986"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/config_file.hpp",
       "name": "include/ugarit/framework/config_file.hpp",
       "version": "1.0.0",
@@ -1638,7 +1657,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7a0d44f696adae0fa51c8c714b88aa307cdf17d1f9d7a8e642c9ff1686de6635"
+          "content": "24e6cce6690694819be7312c40ae54429a85a8d703226d1fa6b720c2ecbce906"
         }
       ],
       "licenses": [
@@ -2038,6 +2057,25 @@
         {
           "alg": "SHA-256",
           "content": "c2b0fa97296bebc61afddf956b3d24b0443057043f2312deb5a26b53852e9813"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/components.cpp",
+      "name": "src/cpp/components.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7608f389e88b68248f0879162a98b4c14961067452890342bd884f1711799ecb"
         }
       ],
       "licenses": [
@@ -3006,7 +3044,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "100f129ba4279514b9cac3fbd6872b494e670784f51bc3b52fbc03986e0b35e5"
+          "content": "3cb5d448ade7624d111045fb04b1c0e353c14d0f211af74986ca8d4d26808ae9"
         }
       ],
       "licenses": [

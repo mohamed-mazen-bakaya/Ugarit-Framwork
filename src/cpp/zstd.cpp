@@ -7,6 +7,8 @@
 
 namespace ugarit::framework {
 
+std::string zstd_version() { return ZSTD_versionString(); }
+
 std::vector<std::uint8_t> zstd_compress(std::span<const std::uint8_t> raw, int level) {
     std::vector<std::uint8_t> out(ZSTD_compressBound(raw.size()));
     const std::size_t size = ZSTD_compress(out.data(), out.size(), raw.data(), raw.size(), level);

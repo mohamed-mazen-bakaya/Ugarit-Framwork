@@ -137,6 +137,7 @@ add_library(ugarit_framework STATIC
     src/cpp/logical_types.cpp
     src/cpp/column_store.cpp
     src/cpp/config_file.cpp
+    src/cpp/confined_process.cpp
     src/cpp/json.cpp
     src/cpp/secret_file.cpp
     src/cpp/kafka.cpp
@@ -461,7 +462,7 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
 
-    foreach(name helpers statement_limits formats models_rows column_tables frame_server storage_engine prepared cluster)
+    foreach(name confined_process decimal_math helpers statement_limits formats models_rows column_tables frame_server storage_engine prepared cluster)
         add_executable(c11_${name}_test tests/test_${name}.cpp)
         set_target_properties(c11_${name}_test PROPERTIES
             CXX_STANDARD 20
@@ -472,6 +473,10 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         target_compile_options(c11_${name}_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
         add_test(NAME c11_${name}_test COMMAND c11_${name}_test)
     endforeach()
+    if(WIN32)
+        # It starts a copy of itself where no DLL can be found.
+        target_link_options(c11_confined_process_test PRIVATE -static)
+    endif()
 
     foreach(name raft common_log)
         add_executable(c10_${name}_test tests/test_${name}.cpp)

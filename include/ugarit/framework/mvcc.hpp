@@ -235,6 +235,9 @@ public:
     [[nodiscard]] Status split(const MvccTransaction &tx, std::string_view start, std::string_view end,
                                std::size_t rows, std::string *out_key) const;
 
+    // About how much of the file the keys with this start take on this server, as of the last checkpoint. 0 without pages
+    [[nodiscard]] Status stored_bytes(const MvccTransaction &tx, std::string_view prefix, std::uint64_t *out_bytes) const;
+
     // Up to limit rows of the range, from start on or after it. An empty end is none.
     [[nodiscard]] Status scan_page(const MvccTransaction &tx, std::string_view start, bool after, std::string_view end,
                                    std::size_t limit, std::vector<MvccRow> *out_rows) const;

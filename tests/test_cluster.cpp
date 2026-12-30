@@ -119,6 +119,8 @@ public:
         abort_transaction(tx);
         return status.ok() ? rows.size() : 0U;
     }
+    std::mutex notes_mu;
+    std::vector<std::string> notes;
     cluster::Cluster &servers() { return *servers_; }
     cluster::Places &places() { return *places_; }
     const std::string &address() const { return config_.address; }
@@ -145,6 +147,11 @@ private:
         host.fs = fs_;
         host.places = places_.get();
         host.data_dir = data_dir_;
+        host.take_note = [this](const std::vector<std::string> &words) {
+            const std::lock_guard lock(notes_mu);
+            for (const auto &word : words) notes.push_back(word);
+            return Status::Ok();
+        };
         host.write_checkpoint = [this] {
             const std::unique_lock backup(backup_mu_, std::try_to_lock);
             if (backup.owns_lock()) (void)checkpoint_pages(nullptr, 0U, true);
@@ -330,6 +337,15 @@ int main() {
     std::set<std::string> sums;
     for (std::size_t at = 0; at < answer.size(); at = answer.find('\n', at) + 1U) sums.insert(answer.substr(at + 2U, answer.find('\n', at) - at - 2U));
     CHECK(sums.size() == 1U && sums.begin()->size() == 64U);
+
+    // Notes of every server arrive at the main one.
+    for (const auto &one : all) CHECK(one->servers().command({"note", one->address()}, answer).ok());
+    {
+        auto *main = main_one();
+        const std::lock_guard lock(main->notes_mu);
+        CHECK(main->notes.size() == all.size());
+        for (const auto &one : all) CHECK(std::count(main->notes.begin(), main->notes.end(), one->address()) == 1);
+    }
 
     // Parts of a query go to the servers that have the rows.
     {

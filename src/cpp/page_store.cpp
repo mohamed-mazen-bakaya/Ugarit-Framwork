@@ -853,6 +853,60 @@ Status PageStore::later_key(const PageRootPtr &root, std::string_view key, std::
     return st;
 }
 
+Status PageStore::range_bytes(const PageRootPtr &root, std::string_view start, std::string_view end, std::uint64_t *out_bytes) const {
+    if (!root || out_bytes == nullptr) return invalid("Invalid PageStore::range_bytes arguments");
+    double bytes = 0.0;
+    std::vector<BlockRef> whole; // Nodes of entries that are all in the range
+    const auto before_end = [&](std::string_view key) { return end.empty() || key < end; };
+    // Only the entries of the range, and the blocks of their own that some values have
+    const auto measure = [&](const Node &node, const BlockRef &ref, double *own, double *shared) {
+        std::size_t inside = 0;
+        for (std::size_t i = 0; i < node.items.size(); ++i) {
+            if (node.key(i) < start || !before_end(node.key(i))) continue;
+            inside += node.items[i].key_bytes + (node.items[i].own_block ? sizeof(BlockRef) : node.items[i].value_bytes);
+            if (node.items[i].own_block) *own += static_cast<double>(node.ref(i).pages) * PAGE_BYTES;
+        }
+        *shared += static_cast<double>(ref.pages) * PAGE_BYTES * static_cast<double>(inside) / static_cast<double>(node.raw.size());
+    };
+    struct Step {
+        BlockRef ref;
+        std::size_t depth;
+    };
+    std::vector<Step> todo;
+    if (root->tree.page != 0U) todo.push_back({root->tree, 0U});
+    while (!todo.empty()) {
+        const auto [ref, depth] = todo.back();
+        todo.pop_back();
+        if (depth > kMaxLevel) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "The tree of pages is too high");
+        std::shared_ptr<const Node> node;
+        const Status st = load_node(ref, &node);
+        if (!st.ok()) return st;
+        if (node->level == 0U) {
+            measure(*node, ref, &bytes, &bytes);
+            continue;
+        }
+        for (std::size_t i = node->child(start); i < node->items.size() && (i == 0U || before_end(node->key(i))); ++i) {
+            const bool inside = node->level == 1U && node->key(i) >= start && i + 1U < node->items.size() && (end.empty() || node->key(i + 1U) <= end);
+            if (inside) whole.push_back(node->ref(i));
+            else todo.push_back({node->ref(i), depth + 1U});
+        }
+    }
+    constexpr std::size_t kMostRead = 32U;
+    double own = 0.0, ignored = 0.0;
+    const std::size_t read = std::min(whole.size(), kMostRead);
+    for (const auto &ref : whole) bytes += static_cast<double>(ref.pages) * PAGE_BYTES;
+    for (std::size_t i = 0; i < read; ++i) {
+        const auto &ref = whole[i * whole.size() / read];
+        std::shared_ptr<const Node> node;
+        const Status st = load_node(ref, &node);
+        if (!st.ok()) return st;
+        measure(*node, ref, &own, &ignored);
+    }
+    if (read != 0U) bytes += own * static_cast<double>(whole.size()) / static_cast<double>(read);
+    *out_bytes = static_cast<std::uint64_t>(bytes);
+    return Status::Ok();
+}
+
 Status PageStore::Cursor::seek(std::string_view key, bool after) {
     path_.clear();
     BlockRef ref = root_->tree;

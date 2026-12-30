@@ -1538,6 +1538,11 @@ Status Cluster::run_command(const std::vector<std::string> &words, std::string &
         if (status.ok() && !at_once) after = "The server " + name + " gives its rows to the others first, and is removed then. " + host_.command + " status shows it until that is done";
     } else if (verb == "promote" && words.size() > 1U) {
         return promote(name);
+    } else if (verb == "note" && host_.take_note) {
+        auto rest = std::vector<std::string>(words.begin() + 1, words.end());
+        if (!rest.empty() && rest.back() == "forwarded") rest.pop_back();
+        answer = after;
+        return host_.take_note(rest);
     } else if (verb == "check") {
         std::uint64_t index = 0;
         status = order_check(&index);

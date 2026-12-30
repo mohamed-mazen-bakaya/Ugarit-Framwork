@@ -634,6 +634,41 @@ void test_checkpoint_fails() {
     UGARIT_CHECK(failed > 8U && poisoned == 1U);
 }
 
+// The share of the file that one group of keys has
+void test_stored_bytes() {
+    std::cout << "[C6] test_stored_bytes\n";
+    FaultFileSystem fs;
+    OK(fs.create_directories(kDir));
+    Db db(fs, true);
+    Random rng(1);
+    MvccTransaction tx;
+    const auto random = [&](std::size_t size) {
+        Bytes value(size);
+        for (auto &v : value) v = static_cast<std::uint8_t>(rng());
+        return value;
+    };
+    OK(db.store->begin(&tx));
+    for (int i = 0; i < 6000; ++i) OK(db.store->put(tx, "a/" + std::to_string(i), random(200U)));
+    for (int i = 0; i < 40; ++i) OK(db.store->put(tx, "b/" + std::to_string(i), random(100'000U))); // In blocks of their own
+    for (int i = 0; i < 3; ++i) OK(db.store->put(tx, "c/" + std::to_string(i), random(100U)));
+    OK(db.store->commit(tx));
+    const auto bytes = [&](const std::string &prefix) {
+        MvccTransaction reader;
+        std::uint64_t out = 1;
+        OK(db.store->begin(&reader));
+        OK(db.store->stored_bytes(reader, prefix, &out));
+        db.store->abort(reader);
+        return out;
+    };
+    UGARIT_CHECK(bytes("a/") == 0U);
+    db.checkpoint();
+    const auto near = [](std::uint64_t got, double wanted) { return static_cast<double>(got) > 0.8 * wanted && static_cast<double>(got) < 1.5 * wanted; };
+    std::cout << bytes("a/") << " " << bytes("b/") << " " << bytes("c/") << " " << bytes("") << "\n";
+    UGARIT_CHECK(near(bytes("a/"), 6000.0 * 200.0) && near(bytes("b/"), 40.0 * 100'000.0) && bytes("c/") > 200U && bytes("c/") < 2000U);
+    UGARIT_CHECK(bytes("d/") == 0U && bytes("Z") == 0U && near(bytes("a/1"), 1111.0 * 200.0));
+    UGARIT_CHECK(near(bytes(""), static_cast<double>(bytes("a/") + bytes("b/") + bytes("c/"))));
+}
+
 } // namespace
 
 // Without an argument every test runs. An argument names the one to run.
@@ -652,6 +687,7 @@ int main(int argc, char **argv) {
         {"backup_and_restore", test_backup_and_restore},
         {"smaller_file", test_smaller_file},
         {"checkpoint_fails", test_checkpoint_fails},
+        {"stored_bytes", test_stored_bytes},
         {"in_use", test_checkpoints_while_in_use},
     };
     bool any = false;

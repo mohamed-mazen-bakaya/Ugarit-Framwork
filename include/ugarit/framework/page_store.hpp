@@ -126,6 +126,9 @@ public:
     // Empty if there are not so many.
     [[nodiscard]] Status later_key(const PageRootPtr &root, std::string_view key, std::size_t nodes, std::string *out_key) const;
 
+    // About how much of the file the keys from start on and before end take. Reads few of the blocks with entries. end: empty for all
+    [[nodiscard]] Status range_bytes(const PageRootPtr &root, std::string_view start, std::string_view end, std::uint64_t *out_bytes) const;
+
     class Cursor {
     public:
         Cursor(const PageStore &store, PageRootPtr root) : store_(&store), root_(std::move(root)) {}

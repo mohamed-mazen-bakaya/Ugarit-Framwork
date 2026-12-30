@@ -105,6 +105,8 @@ struct Host {
     std::function<void()> write_checkpoint;
     // Runs a part of a query for another server.
     std::function<Status(std::string_view body, const std::function<Status(std::string &&part)> &send, const std::function<bool()> &stopped)> run_fragment;
+    // On the main server, with the words of the command "note" from another server. They must not need a lock that waits for this one.
+    std::function<Status(const std::vector<std::string> &words)> take_note;
     std::function<std::size_t()> running; // Statements that work now
     // Replaces all data by these rows, which belong to the entry with this index.
     std::function<Status(const PageStore::ChangeSource &rows, std::uint64_t index, std::uint64_t term, const std::function<bool()> &stopped)> take_copy;

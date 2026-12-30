@@ -154,6 +154,7 @@ add_library(ugarit_framework STATIC
     src/cpp/training.cpp
     src/cpp/forecasting.cpp
     src/cpp/components.cpp
+    src/cpp/use_log.cpp
 )
 
 add_library(ugarit::framework ALIAS ugarit_framework)
@@ -461,11 +462,11 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
     target_link_libraries(c6_mvcc_pages_test PRIVATE ugarit_framework)
     target_compile_options(c6_mvcc_pages_test PRIVATE ${UGARIT_COMMON_WARNING_FLAGS} ${UGARIT_SANITIZER_FLAGS})
     foreach(part same_as_memory_1 same_as_memory_2 same_as_memory_3 same_as_memory_4
-                 old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file checkpoint_fails in_use)
+                 old_readers large_transaction_0 large_transaction_1 large_transaction_2 large_transaction_3 nothing_readable backup_and_restore smaller_file checkpoint_fails stored_bytes in_use)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
 
-    foreach(name components forecasting confined_process decimal_math helpers statement_limits formats models_rows column_tables frame_server storage_engine prepared cluster)
+    foreach(name use_log components forecasting confined_process decimal_math helpers statement_limits formats models_rows column_tables frame_server storage_engine prepared cluster)
         add_executable(c11_${name}_test tests/test_${name}.cpp)
         set_target_properties(c11_${name}_test PROPERTIES
             CXX_STANDARD 20

@@ -619,6 +619,16 @@ Status MvccStore::scan_prefix_page(const MvccTransaction &tx,
     return scan_range(tx, after.empty() ? prefix : after, !after.empty(), {prefix, {}}, limit, out_rows);
 }
 
+Status MvccStore::stored_bytes(const MvccTransaction &tx, std::string_view prefix, std::uint64_t *out_bytes) const {
+    if (out_bytes == nullptr || !tx.active_ || tx.store_ != this) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::stored_bytes arguments");
+    *out_bytes = 0;
+    if (!tx.base_) return Status::Ok();
+    std::string end(prefix);
+    while (!end.empty() && end.back() == '\xff') end.pop_back();
+    if (!end.empty()) end.back() = static_cast<char>(static_cast<unsigned char>(end.back()) + 1U);
+    return tx.base_->pages->range_bytes(tx.base_->root, prefix, end, out_bytes);
+}
+
 Status MvccStore::split(const MvccTransaction &tx, std::string_view start, std::string_view end, std::size_t rows, std::string *out_key) const {
     if (out_key == nullptr || rows == 0U || !tx.active_ || tx.store_ != this) {
         return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "Invalid MvccStore::split arguments");

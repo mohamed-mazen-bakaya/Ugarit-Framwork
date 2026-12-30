@@ -7,16 +7,9 @@
 
 #include "ugarit/framework/mvcc.hpp"
 #include "ugarit/framework/status.hpp"
+#include "ugarit/framework/value.hpp"
 
 namespace ugarit::framework {
-
-enum class ColumnType : std::uint8_t {
-    INT64 = 1,
-    DOUBLE = 2,
-    TEXT = 3,
-    BLOB = 4,
-    BOOL = 5
-};
 
 struct ColumnDef {
     std::string name;

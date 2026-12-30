@@ -26,7 +26,6 @@
 
 namespace ugarit::framework::cluster {
 
-
 enum class Kind : std::uint8_t; // Of a message
 
 inline constexpr std::string_view members_key = "__sys/cluster/members";

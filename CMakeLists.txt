@@ -128,6 +128,29 @@ add_library(ugarit_framework STATIC
     src/cpp/wire_message.cpp
     src/cpp/frame_server.cpp
     src/cpp/frame_client.cpp
+    src/cpp/alerts.cpp
+    src/cpp/alert_channels.cpp
+    src/cpp/row_set.cpp
+    src/cpp/batches.cpp
+    src/cpp/column_blocks.cpp
+    src/cpp/indexes.cpp
+    src/cpp/logical_types.cpp
+    src/cpp/column_store.cpp
+    src/cpp/config_file.cpp
+    src/cpp/json.cpp
+    src/cpp/secret_file.cpp
+    src/cpp/kafka.cpp
+    src/cpp/models.cpp
+    src/cpp/odbc.cpp
+    src/cpp/postgres_client.cpp
+    src/cpp/xml.cpp
+    src/cpp/geometry.cpp
+    src/cpp/earth.cpp
+    src/cpp/times.cpp
+    src/cpp/parquet.cpp
+    src/cpp/text_search.cpp
+    src/cpp/onnx.cpp
+    src/cpp/training.cpp
 )
 
 add_library(ugarit::framework ALIAS ugarit_framework)
@@ -438,7 +461,7 @@ if(UGARIT_FRAMEWORK_BUILD_TESTS)
         add_test(NAME c6_mvcc_pages_test_${part} COMMAND c6_mvcc_pages_test ${part})
     endforeach()
 
-    foreach(name helpers statement_limits frame_server storage_engine prepared cluster)
+    foreach(name helpers statement_limits formats models_rows column_tables frame_server storage_engine prepared cluster)
         add_executable(c11_${name}_test tests/test_${name}.cpp)
         set_target_properties(c11_${name}_test PROPERTIES
             CXX_STANDARD 20

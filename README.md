@@ -62,6 +62,20 @@ The framework has what a database server needs and what has nothing to do with i
 - `Scheduler`, `StatementLimits`, `MemoryBudget` and `SpillSpace` share out threads, time, memory and encrypted temporary files.
 - Small helpers are in `bytes.hpp`, `text.hpp`, `exact_sum.hpp`, `checked_arithmetic.hpp`, `recursion_guard.hpp` and `scram.hpp`.
 
+## Values, tables and formats
+
+These parts know tables and columns, but no SQL. UgaritDB and other programs build on them.
+
+| Headers | What they do |
+|---|---|
+| `value.hpp`, `logical_types.hpp`, `decimal.hpp`, `times.hpp`, `aggregates.hpp` | Values and rows, types such as DECIMAL and TIMESTAMP, calculation with dates, windows and sums |
+| `text_functions.hpp`, `text_search.hpp`, `json.hpp`, `xml.hpp`, `csv.hpp`, `parquet.hpp`, `geometry.hpp`, `earth.hpp` | Texts, search by words, and reading and writing of these formats |
+| `keys.hpp`, `value_bytes.hpp`, `filter.hpp`, `indexes.hpp`, `table_indexes.hpp`, `partitions.hpp`, `statistics.hpp` | Values as keys and bytes, all kinds of indexes, and what is known of a table |
+| `column_store.hpp`, `column_blocks.hpp`, `batches.hpp`, `row_set.hpp` | Tables stored by columns, calculation with many rows at once, and rows that do not fit in memory |
+| `onnx.hpp`, `training.hpp`, `models.hpp` | Models: running, training, and their use for one row |
+| `kafka.hpp`, `postgres_client.hpp`, `odbc.hpp` | Clients for other servers |
+| `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `options.hpp` | Messages when a number crosses a limit, and the settings and passwords of a program |
+
 ## Bounded catalog maintenance
 
 MvccStore::scan_prefix_page() gives ordered pages of a snapshot. Pages include the caller's pending writes.

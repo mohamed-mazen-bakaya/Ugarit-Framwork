@@ -272,6 +272,38 @@ private:
     bool loaded_ = false;
 };
 
+// What protects the key store of a database besides the operating system: a file with a key, or
+// a key in a device with a PKCS#11 module.
+struct KeystoreOptions {
+    static constexpr const char *key_id = "keystore";
+    std::string key_file;
+    std::string pkcs11_uri;
+    std::string pkcs11_module_sha256;
+
+    [[nodiscard]] bool given() const { return !key_file.empty() || !pkcs11_uri.empty() || !pkcs11_module_sha256.empty(); }
+
+    // Gives no provider when none of the options is set.
+    [[nodiscard]] Status provider(const std::string &data_dir, std::shared_ptr<KeyProvider> &out) const {
+        out.reset();
+        if (!given()) return Status::Ok();
+        if (!key_file.empty()) {
+            if (!pkcs11_uri.empty() || !pkcs11_module_sha256.empty()) {
+                return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "the key store needs either a key file or a PKCS#11 device, not both");
+            }
+            out = std::make_shared<KekFileKeyProvider>(key_file, data_dir);
+            return Status::Ok();
+        }
+        ParsedPkcs11Uri parsed;
+        const auto status = Pkcs11KeyProvider::parse_rfc7512_uri(pkcs11_uri, &parsed);
+        if (!status.ok() || parsed.module_path.empty() || pkcs11_module_sha256.empty()) {
+            return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE,
+                                 "a PKCS#11 device needs a URI with module-path, and the SHA-256 of the module" + (status.ok() ? std::string() : ": " + status.message));
+        }
+        out = std::make_shared<Pkcs11KeyProvider>(pkcs11_uri, std::vector<AllowedPkcs11Module>{{parsed.module_path, pkcs11_module_sha256}});
+        return Status::Ok();
+    }
+};
+
 } // namespace ugarit::framework
 
 #endif // UGARIT_FRAMEWORK_KEYSTORE_HPP

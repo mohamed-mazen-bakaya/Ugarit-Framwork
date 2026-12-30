@@ -20,7 +20,6 @@
 
 namespace ugarit::framework::cluster {
 
-
 // Followed by the number of the table: what its owner asked for
 inline constexpr std::string_view rules_root = "__sys/cluster/rules/";
 // Followed by the number of the table and the one of the partition: where its rows are.

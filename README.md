@@ -73,6 +73,7 @@ These parts know tables and columns, but no SQL. UgaritDB and other programs bui
 | `keys.hpp`, `value_bytes.hpp`, `filter.hpp`, `indexes.hpp`, `table_indexes.hpp`, `partitions.hpp`, `statistics.hpp` | Values as keys and bytes, all kinds of indexes, and what is known of a table |
 | `column_store.hpp`, `column_blocks.hpp`, `batches.hpp`, `row_set.hpp` | Tables stored by columns, calculation with many rows at once, and rows that do not fit in memory |
 | `onnx.hpp`, `training.hpp`, `models.hpp` | Models: running, training, and their use for one row |
+| `forecasting.hpp` | How a series of numbers goes on in time, with ranges and a check against the past |
 | `kafka.hpp`, `postgres_client.hpp`, `odbc.hpp` | Clients for other servers |
 | `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `options.hpp` | Messages when a number crosses a limit, and the settings and passwords of a program |
 

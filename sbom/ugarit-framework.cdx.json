@@ -549,6 +549,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/forecasting.hpp",
+      "name": "include/ugarit/framework/forecasting.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7f7715963efa9c15121255e7640c680e6fd38abf6b8347664973b4b1446da191"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/frame_client.hpp",
       "name": "include/ugarit/framework/frame_client.hpp",
       "version": "1.0.0",
@@ -2076,6 +2095,25 @@
         {
           "alg": "SHA-256",
           "content": "d0df955805b661e84b8412cb4601105d21d47fd2c27213efa116826db8465afa"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/forecasting.cpp",
+      "name": "src/cpp/forecasting.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8211b09e188bd2ce23462144faebefdc4a0c6eb568211451933fc753db89e617"
         }
       ],
       "licenses": [

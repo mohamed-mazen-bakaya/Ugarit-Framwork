@@ -4,6 +4,7 @@
 #include "ugarit/framework/geometry.hpp"
 #include "ugarit/framework/json.hpp"
 #include "ugarit/framework/times.hpp"
+#include "ugarit/framework/vectors.hpp"
 #include "ugarit/framework/xml.hpp"
 
 namespace ugarit::framework {
@@ -41,6 +42,14 @@ Status normalize(LogicalType type, std::uint8_t precision, std::uint8_t scale, c
         if (!text) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "XML takes a text");
         const auto status = xml::check(*text, false);
         if (status.ok()) out = in;
+        return status;
+    }
+    case LogicalType::Vector: {
+        const auto *text = std::get_if<std::string>(&in);
+        if (!text) return Status::Error(UGARIT_ERR_INVALID_ARG, StatusDetail::NONE, "VECTOR takes a text such as [1,2.5,-3]");
+        std::string vector;
+        const auto status = vectors::normalize(*text, vector_size(precision, scale), vector);
+        if (status.ok()) out = std::move(vector);
         return status;
     }
     case LogicalType::Json: {

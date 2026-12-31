@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <deque>
+#include <mutex>
 #include <unordered_map>
 
 namespace ugarit::framework::indexes {
@@ -132,6 +134,7 @@ std::string_view name_of(IndexKind kind) {
     case IndexKind::Bitmap: return "BITMAP";
     case IndexKind::FullText: return "FULLTEXT";
     case IndexKind::Spatial: return "SPATIAL";
+    case IndexKind::Vector: return "VECTOR";
     }
     return "BTREE";
 }
@@ -142,6 +145,7 @@ std::optional<Target> target_of(const TableSchema &table, const Definition &inde
     out.kind = index.kind;
     out.unique = index.unique;
     out.language = text_search::find_language(index.language).value_or(text_search::Language::Simple);
+    out.distance = vectors::find_distance(index.language).value_or(vectors::Distance::Cosine);
     out.storage = index.storage.empty() ? index.name : index.storage;
     out.root = root_of(table.table_id, index);
     for (const auto &name : index.columns) {
@@ -221,6 +225,19 @@ Status entries(const Target &index, std::string_view row, const std::vector<Valu
             if (!status.ok()) return status;
         }
         return status;
+    }
+    case IndexKind::Vector: {
+        const auto *text = std::get_if<std::string>(&values.front());
+        if (!text) return Status::Ok();
+        if (!index.lists) return error(UGARIT_ERR_INVALID_ARG, "The lists of the vector index are not loaded");
+        vectors::Vector vector;
+        const auto status = vectors::parse(*text, vector);
+        if (!status.ok()) return status;
+        if (vector.size() != index.lists->dimensions()) return error(UGARIT_ERR_INVALID_ARG, "The vector does not have the size of the index");
+        if (!index.lists->prepare(vector)) return status;
+        Bytes kept;
+        vectors::write(kept, vector);
+        return put(index.root + "l" + number_key(index.lists->list_of(vector)) + std::string(row), std::move(kept));
     }
     case IndexKind::Bitmap: break;
     }
@@ -455,6 +472,141 @@ Status find_text(const MvccStore &store, const MvccTransaction &tx, const std::s
     return Status::Ok();
 }
 
+// ---- Vectors ----
+
+namespace {
+
+// The lists of the last few indexes. Their numbers are large, and an id never means others.
+Status read_lists(const MvccStore &store, const MvccTransaction &tx, const std::string &root, std::shared_ptr<const vectors::Lists> &out) {
+    constexpr std::size_t most = 16U;
+    static std::mutex mu;
+    static std::deque<std::shared_ptr<const vectors::Lists>> last;
+    bool found = false;
+    Bytes mark;
+    auto status = store.get(tx, root, &found, &mark);
+    if (!status.ok()) return status;
+    auto lists = std::make_shared<vectors::Lists>();
+    std::size_t pos = 1;
+    std::uint32_t count = 0;
+    if (!found || mark.size() < 2U || !lists->read(mark, pos, count) || pos != mark.size()) return damaged();
+    {
+        const std::lock_guard lock(mu);
+        const auto it = std::ranges::find_if(last, [&](const auto &one) { return one->id() == lists->id(); });
+        if (it != last.end()) {
+            out = *it;
+            return status;
+        }
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        Bytes bytes;
+        vectors::Vector center;
+        status = store.get(tx, root + "c" + number_key(i), &found, &bytes);
+        if (!status.ok()) return status;
+        if (!found || !vectors::read(bytes, center) || center.size() != lists->dimensions()) return damaged();
+        lists->add_center(center);
+    }
+    out = std::move(lists);
+    const std::lock_guard lock(mu);
+    last.push_front(out);
+    if (last.size() > most) last.pop_back();
+    return status;
+}
+
+} // namespace
+
+Status load_lists(const MvccStore &store, const MvccTransaction &tx, Target &index) {
+    return index.kind != IndexKind::Vector || index.lists ? Status::Ok() : read_lists(store, tx, index.root, index.lists);
+}
+
+Status find_vectors(const MvccStore &store, const MvccTransaction &tx, const std::string &root, const vectors::Vector &wanted, std::size_t first,
+                    const std::function<Status(std::string &&row, bool &done)> &visit) {
+    std::shared_ptr<const vectors::Lists> lists;
+    auto status = read_lists(store, tx, root, lists);
+    if (!status.ok()) return status;
+    auto query = wanted;
+    if (query.size() != lists->dimensions()) return error(UGARIT_ERR_INVALID_ARG, "The vector does not have the size of the index");
+    if (!lists->prepare(query)) return status;
+    const auto order = lists->nearest_first(query);
+    std::vector<std::pair<float, std::string>> known; // Those that were not visited yet
+    std::size_t next = 0, seen = 0;
+    vectors::Vector vector;
+    bool done = false;
+    for (std::size_t rows = std::max<std::size_t>(first, 1U); !done; rows = rows > SIZE_MAX / 4U ? SIZE_MAX : rows * 4U) {
+        const auto enough = lists->enough(rows);
+        for (; next < order.size() && (next < enough || seen + known.size() < rows); ++next) {
+            const auto prefix = root + "l" + number_key(order[next]);
+            bool stop = false;
+            status = keys::visit_prefix(store, tx, prefix, stop, [&](MvccRow &&entry, bool &) -> Status {
+                if (!vectors::read(entry.value, vector) || vector.size() != query.size()) return damaged();
+                const auto charged = statement_limits.charge(sizeof(known.front()) + entry.key.size());
+                known.emplace_back(lists->between(query, vector), entry.key.substr(prefix.size()));
+                return charged.ok() ? statement_limits.check() : charged;
+            });
+            if (!status.ok()) return status;
+        }
+        const auto now = std::min(known.size(), rows - std::min(rows, seen));
+        const auto middle = known.begin() + static_cast<std::ptrdiff_t>(now);
+        std::partial_sort(known.begin(), middle, known.end());
+        for (auto it = known.begin(); it != middle && !done; ++it) {
+            status = statement_limits.check();
+            if (status.ok()) status = visit(std::move(it->second), done);
+            if (!status.ok()) return status;
+        }
+        seen += now;
+        known.erase(known.begin(), middle);
+        if (next == order.size() && known.empty()) break;
+    }
+    return status;
+}
+
+Status train(std::vector<Target> &indexes, const std::function<Status(const VisitRow &)> &visit_rows) {
+    constexpr std::size_t most_rows = 20'000U, most_numbers = 16U * 1024U * 1024U;
+    struct Sample {
+        Target *index;
+        std::size_t dimensions = 0;
+        std::vector<float> vectors{};
+        std::uint64_t rows = 0, state = 0x2545F4914F6CDD1DULL;
+    };
+    std::vector<Sample> samples;
+    for (auto &index : indexes) if (index.kind == IndexKind::Vector) samples.push_back({&index});
+    if (samples.empty()) return Status::Ok();
+    auto status = visit_rows([&](const std::string &, const std::vector<Value> &cells) -> Status {
+        for (auto &sample : samples) {
+            const auto *text = std::get_if<std::string>(&cells[sample.index->columns.front()]);
+            if (!text) continue;
+            vectors::Vector vector;
+            const auto read = vectors::parse(*text, vector);
+            if (!read.ok()) return read;
+            if (sample.dimensions == 0U) sample.dimensions = vector.size();
+            if (vector.size() != sample.dimensions) return error(UGARIT_ERR_INVALID_ARG, "A vector index needs vectors of the same size");
+            if (!vectors::Lists::prepare(sample.index->distance, vector)) continue;
+            // Each row has the same chance to be in the sample.
+            const auto most = std::min(most_rows, most_numbers / sample.dimensions);
+            const auto kept = sample.vectors.size() / sample.dimensions;
+            const auto number = sample.rows++;
+            if (kept < most) {
+                const auto charged = statement_limits.charge(sample.dimensions * sizeof(float));
+                if (!charged.ok()) return charged;
+                sample.vectors.insert(sample.vectors.end(), vector.begin(), vector.end());
+                continue;
+            }
+            sample.state ^= sample.state << 13U;
+            sample.state ^= sample.state >> 7U;
+            sample.state ^= sample.state << 17U;
+            if (const auto place = sample.state % (number + 1U); place < most) std::ranges::copy(vector, sample.vectors.begin() + static_cast<std::ptrdiff_t>(place * sample.dimensions));
+        }
+        return statement_limits.check();
+    });
+    for (auto &sample : samples) {
+        auto lists = std::make_shared<vectors::Lists>();
+        if (status.ok() && sample.dimensions == 0U) sample.dimensions = sample.index->dimensions;
+        if (status.ok()) status = vectors::Lists::make(sample.index->distance, sample.dimensions, std::move(sample.vectors), sample.rows, *lists);
+        if (!status.ok()) return status;
+        sample.index->lists = std::move(lists);
+    }
+    return status;
+}
+
 // ---- Building and checking ----
 
 Builder::Builder(MvccStore &store, std::vector<Target> indexes, std::optional<std::string> new_numbers, RowNumbers *known)
@@ -540,7 +692,17 @@ Status Builder::finish(MvccTransaction &tx) {
         status = put(tx, *new_numbers_, bytes);
     }
     for (const auto &index : indexes_) {
-        if (status.ok() && !index.in_catalog) status = put(tx, index.root, {1});
+        if (!status.ok() || index.in_catalog) continue;
+        Bytes mark{1};
+        if (index.kind == IndexKind::Vector) {
+            index.lists->write(mark);
+            for (std::uint32_t i = 0; i < index.lists->count() && status.ok(); ++i) {
+                Bytes center;
+                vectors::write(center, index.lists->center(i));
+                status = put(tx, index.root + "c" + number_key(i), center);
+            }
+        }
+        if (status.ok()) status = put(tx, index.root, mark);
     }
     return status;
 }
@@ -619,12 +781,15 @@ Status check_bitmap(const MvccStore &store, const MvccTransaction &tx, const Tar
 
 } // namespace
 
-Status check(const MvccStore &store, const MvccTransaction &tx, const Target &index, const std::string &numbers_root,
+Status check(const MvccStore &store, const MvccTransaction &tx, const Target &target, const std::string &numbers_root,
              const std::function<Status(const VisitRow &)> &visit_rows, Checked &out) {
     out = {};
-    if (index.kind == IndexKind::Bitmap) return check_bitmap(store, tx, index, numbers_root, visit_rows, out);
+    if (target.kind == IndexKind::Bitmap) return check_bitmap(store, tx, target, numbers_root, visit_rows, out);
+    auto index = target;
+    auto status = load_lists(store, tx, index);
+    if (!status.ok()) return status;
     std::uint64_t right = 0;
-    auto status = visit_rows([&](const std::string &row, const std::vector<Value> &cells) {
+    status = visit_rows([&](const std::string &row, const std::vector<Value> &cells) {
         return entries(index, row, cells, [&](std::string &&key, Bytes &&value) {
             bool found = false;
             Bytes stored;
@@ -638,7 +803,8 @@ Status check(const MvccStore &store, const MvccTransaction &tx, const Target &in
     if (!status.ok()) return status;
     bool done = false;
     status = keys::visit_prefix(store, tx, index.root, done, [&](MvccRow &&entry, bool &) {
-        if (entry.key != index.root) ++out.entries;
+        const bool center = index.kind == IndexKind::Vector && entry.key.starts_with(index.root + "c");
+        if (entry.key != index.root && !center) ++out.entries;
         return Status::Ok();
     });
     out.extra = out.entries - std::min(out.entries, right);

@@ -69,7 +69,7 @@ These parts know tables and columns, but no SQL. UgaritDB and other programs bui
 | Headers | What they do |
 |---|---|
 | `value.hpp`, `logical_types.hpp`, `decimal.hpp`, `times.hpp`, `aggregates.hpp` | Values and rows, types such as DECIMAL and TIMESTAMP, calculation with dates, windows and sums |
-| `text_functions.hpp`, `text_search.hpp`, `json.hpp`, `xml.hpp`, `csv.hpp`, `parquet.hpp`, `geometry.hpp`, `earth.hpp` | Texts, search by words, and reading and writing of these formats |
+| `text_functions.hpp`, `text_search.hpp`, `json.hpp`, `xml.hpp`, `csv.hpp`, `parquet.hpp`, `geometry.hpp`, `earth.hpp`, `vectors.hpp` | Texts, search by words and by nearest vectors, and reading and writing of these formats |
 | `keys.hpp`, `value_bytes.hpp`, `filter.hpp`, `indexes.hpp`, `table_indexes.hpp`, `partitions.hpp`, `statistics.hpp` | Values as keys and bytes, all kinds of indexes, and what is known of a table |
 | `column_store.hpp`, `column_blocks.hpp`, `batches.hpp`, `row_set.hpp` | Tables stored by columns, calculation with many rows at once, and rows that do not fit in memory |
 | `onnx.hpp`, `training.hpp`, `models.hpp` | Models: running, training, and their use for one row |

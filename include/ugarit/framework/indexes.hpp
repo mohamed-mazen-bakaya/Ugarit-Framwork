@@ -1,11 +1,13 @@
 #pragma once
 
-// Indexes on several columns, and hash, bitmap and full-text indexes. All of them are
+// Indexes on several columns, and hash, bitmap, full-text and vector indexes. All of them are
 // keys below __midx/<table>/<storage>/, and that key itself marks a complete index.
 //   B-tree:    <values>[/<row>] -> row
 //   Hash:      <hash of the values><row> -> row
 //   Full text: w<word>\0<row> -> the numbers of the word in the text
 //   Spatial:   <square>/<row> -> row, for the squares that cover a geometry
+//   Vector:    l<list><row> -> the vector, in the list of the center that is nearest to it. The key that marks a complete index
+//              has what is known about the lists too, and c<list> is the center.
 //   Bitmap:    v<value><block> -> one bit for each row, by its number
 //              d<row> -> the value of a row that changed since the bitmaps were built
 // All bitmap indexes of a table share the numbers of its rows, which have a storage of
@@ -17,11 +19,13 @@
 #include "ugarit/framework/index_kind.hpp"
 #include "ugarit/framework/mvcc.hpp"
 #include "ugarit/framework/text_search.hpp"
+#include "ugarit/framework/vectors.hpp"
 
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -38,7 +42,7 @@ struct Definition {
     std::vector<std::string> columns;
     bool unique = false;
     IndexKind kind = IndexKind::BTree;
-    std::string language{}; // Of a full-text index
+    std::string language{}; // Of a full-text index, or the distance of a vector index
     std::string storage{};  // Where its entries are. Empty: in the name, as 1.0.0 did
 };
 
@@ -61,6 +65,9 @@ struct Target {
     std::string root;
     bool in_catalog = false;
     bool columnar = false;
+    vectors::Distance distance = vectors::Distance::Cosine;
+    std::size_t dimensions = 0; // Of the vectors, for an index without rows
+    std::shared_ptr<const vectors::Lists> lists{}; // Of a vector index, after load_lists or train
     std::string rows; // What the keys of the rows of a row table start with
 };
 
@@ -71,6 +78,8 @@ Target target_of(const TableSchema &table, const IndexDef &index, std::string st
 using Put = std::function<Status(std::string &&key, Bytes &&value)>;
 // The entries of a row in any index but a bitmap. A row with a NULL has none.
 Status entries(const Target &index, std::string_view row, const std::vector<Value> &cells, const Put &put);
+// Before the entries of a vector index that is complete. Others need nothing.
+Status load_lists(const MvccStore &store, const MvccTransaction &tx, Target &index);
 // Empty for NULL
 Bytes bitmap_value(const Value &value);
 
@@ -126,7 +135,18 @@ Status find_text(const MvccStore &store, const MvccTransaction &tx, const std::s
 Status find_geometry(const MvccStore &store, const MvccTransaction &tx, const std::string &root, const geometry::Search &search,
                      std::set<std::string> &out);
 
+// ---- Vectors ----
+
+// Calls visit for the rows whose vectors are near, the nearest ones first, until it sets done. first: how many rows are probably enough.
+// When they are not, it looks into more lists, and then a row can come after one that is farther away. Without done, all rows of the index come.
+Status find_vectors(const MvccStore &store, const MvccTransaction &tx, const std::string &root, const vectors::Vector &wanted, std::size_t first,
+                    const std::function<Status(std::string &&row, bool &done)> &visit);
+
 // ---- Building and checking ----
+
+using VisitRow = std::function<Status(const std::string &row, const std::vector<Value> &cells)>;
+// Before a Builder: makes the lists of the vector indexes from some of the rows. Others need nothing.
+Status train(std::vector<Target> &indexes, const std::function<Status(const VisitRow &)> &visit_rows);
 
 // Fills empty indexes from the rows of a table, which come in the order of the table.
 class Builder {
@@ -168,7 +188,6 @@ struct Checked {
 };
 
 // Compares an index with the rows, which visit_rows gives in the order of the table.
-using VisitRow = std::function<Status(const std::string &row, const std::vector<Value> &cells)>;
 Status check(const MvccStore &store, const MvccTransaction &tx, const Target &index, const std::string &numbers_root,
              const std::function<Status(const VisitRow &)> &visit_rows, Checked &out);
 

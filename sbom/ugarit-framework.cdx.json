@@ -726,7 +726,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ef6317d28ee9242526be8d48df648d19303a3512945b98be9b8d67d83b5828bf"
+          "content": "f96cb2b506436ba2fd5ea0b133fea9ae07cc957fdfe2b28ea50a159a6d08b890"
         }
       ],
       "licenses": [
@@ -745,7 +745,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "558b22bf40a3c9dc9391f3fa176d30cb8c2600c36269bf8ca5699108813ba2b3"
+          "content": "add1fe268f7eaca5f8f4020cdff95cf1c013f8089fc78e4cacecb5b34275af11"
         }
       ],
       "licenses": [
@@ -878,7 +878,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "b34cb3b7f25f0f6f02d65dda3a1ad162fdb2cbb8fc39cbe0cee38525c4dbe609"
+          "content": "4b3d505e3dfb1fe548ce475bd132d6dd79e4088dc24ea0a7b099a52b0b28f8d3"
         }
       ],
       "licenses": [
@@ -1651,6 +1651,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/vectors.hpp",
+      "name": "include/ugarit/framework/vectors.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1ddfef45c28eb8aeffdb5314f087bc3c388d39709ab4201f03f7b6176b3fac2e"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/wal.hpp",
       "name": "include/ugarit/framework/wal.hpp",
       "version": "1.0.0",
@@ -2379,7 +2398,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3698c8dab86d137e0845aff87a8f71aba2b84b19ca1a731015beaff444e39e34"
+          "content": "936e8a12a0126b9c9ba746f1acd1335733869316eba7d0ec7488de2040210135"
         }
       ],
       "licenses": [
@@ -2512,7 +2531,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a5dba859c102644826be6fd6fd865d3e30c251d98db7d1cb34cb2e9bcbaa5220"
+          "content": "4005c3d68abc660d2a670bf7b3125ccb906df8cbbef2a941f2dc3b108764bd23"
         }
       ],
       "licenses": [
@@ -3102,6 +3121,25 @@
         {
           "alg": "SHA-256",
           "content": "ce314ccfcb8585a6e98f1e5437eccd5cff663453c502782322d794e20f02734d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/vectors.cpp",
+      "name": "src/cpp/vectors.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff727d7ac81fa8479f20587954144f444b5bbbc131d240d182a14401db90752a"
         }
       ],
       "licenses": [

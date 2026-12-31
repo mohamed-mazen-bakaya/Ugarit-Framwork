@@ -454,6 +454,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/cron.hpp",
+      "name": "include/ugarit/framework/cron.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef450f50d4aea0df108d709d4b03e797a5bc61624ca4ece0b342fc5ef09a6002"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/crypto_openssl.h",
       "name": "include/ugarit/framework/crypto_openssl.h",
       "version": "1.0.0",
@@ -568,6 +587,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/extension_hub.hpp",
+      "name": "include/ugarit/framework/extension_hub.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e752bd5a7ef2475f9a42f5cb982ba6d78b94b7ffcfd1cbea1c4f09c89719a9f"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/extensions.hpp",
       "name": "include/ugarit/framework/extensions.hpp",
       "version": "1.0.0",
@@ -670,6 +708,25 @@
         {
           "alg": "SHA-256",
           "content": "25430f0836f85e82e74f4cd28c1ea3e81b0b58e15cff5bdde4bfb6a2a6dd0d20"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/functions.hpp",
+      "name": "include/ugarit/framework/functions.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1219c68fdec9f529408cb57b8415491704cc0e4803a659982a5e08a8e6dabb48"
         }
       ],
       "licenses": [
@@ -1252,6 +1309,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/regex.hpp",
+      "name": "include/ugarit/framework/regex.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5db6a1f656d4fcf73323ca96aa243ae3b96ade67ea50e11431d28b4df883d294"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/removal.hpp",
       "name": "include/ugarit/framework/removal.hpp",
       "version": "1.0.0",
@@ -1505,7 +1581,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e4249be17fd037342e1f8f7c1bc91ec526edbf51dbdda4965f29d94b812ced58"
+          "content": "3bbbe33fa2bb63209c11737c9588c6e432e719cc4f8955a20e6de572dfd370c9"
         }
       ],
       "licenses": [
@@ -2221,6 +2297,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/cron.cpp",
+      "name": "src/cpp/cron.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "40289b92f6b22e6d297fefa490963d9cb15cb130a205cc6e2c2e63808f8e26de"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/earth.cpp",
       "name": "src/cpp/earth.cpp",
       "version": "1.0.0",
@@ -2228,6 +2323,25 @@
         {
           "alg": "SHA-256",
           "content": "d30b0960c1974c53424e7c1e49e179b566bc63fa162238625b8009027fe2e6db"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/extension_hub.cpp",
+      "name": "src/cpp/extension_hub.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "14aed6bbd3a9c28a890221427aa9c2610ab7b624c80049aa0dcd4784fc5c4483"
         }
       ],
       "licenses": [
@@ -2323,6 +2437,25 @@
         {
           "alg": "SHA-256",
           "content": "9514655a94a9bf6f54617094b5daa9136c4f5e27c4db5ba5e108ea71da040c52"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/functions.cpp",
+      "name": "src/cpp/functions.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "393ae68d2662bb49556bf324dd481d2a662720ef79c5f5331172b5dbe329f6c0"
         }
       ],
       "licenses": [
@@ -2848,6 +2981,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/regex.cpp",
+      "name": "src/cpp/regex.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7497331af900b81d4331c3b9d4cc936da10b152248a9acaf938afb19e3e88974"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/removal.cpp",
       "name": "src/cpp/removal.cpp",
       "version": "1.0.0",
@@ -3025,7 +3177,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "80629b248ee4b28d41fb49095ef18b0270775dc52748631dcb7d3eea1740a454"
+          "content": "f236dd47b543f535b1e1cfc1d0ba4e3ab5ec0af5ba3479b87c5a379625807aad"
         }
       ],
       "licenses": [

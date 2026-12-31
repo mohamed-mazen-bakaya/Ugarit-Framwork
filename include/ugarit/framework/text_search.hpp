@@ -28,6 +28,9 @@ inline constexpr std::size_t max_word_bytes = 64U;
 // in lower case, without accents, and reduced to its stem.
 void split(std::string_view text, Language language, const std::function<void(std::string &&word, std::uint32_t number)> &visit);
 
+// The text without accents, such as Cafe for Café and Strasse for Straße. Capital letters stay.
+[[nodiscard]] std::string without_accents(std::string_view text);
+
 struct Term {
     std::string word;
     bool prefix = false; // Also the words that start with it

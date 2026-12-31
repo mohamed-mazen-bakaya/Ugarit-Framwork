@@ -391,6 +391,26 @@ void split_folded(std::string_view text, Language language, Visit visit) {
 
 } // namespace
 
+std::string without_accents(std::string_view text) {
+    std::string out, letter;
+    out.reserve(text.size());
+    for (std::size_t at = 0; at < text.size();) {
+        const auto size = text::char_size(text, at);
+        const auto c = decode(text, at, size);
+        const bool mark = between(c, 0x300U, 0x36FU) || between(c, 0x64BU, 0x65FU) || c == 0x670U;
+        if (c >= 0x80U && !mark && is_letter(c)) {
+            letter.clear();
+            fold(c, Language::Simple, letter);
+            const bool capital = text::lower_letter(c) != c || c == 0x132U || c == 0x1E9EU;
+            out += capital ? text::change_case(letter, true) : letter;
+        } else if (!mark) {
+            out += text.substr(at, size);
+        }
+        at += size;
+    }
+    return out;
+}
+
 std::optional<Language> find_language(std::string_view name) {
     for (const auto language : {Language::Simple, Language::English, Language::German, Language::Arabic}) {
         const auto other = name_of(language);

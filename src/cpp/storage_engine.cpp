@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <ctime>
 #include <filesystem>
 #include <limits>
 #include <system_error>
@@ -22,6 +24,8 @@ std::uint64_t resolve_epoch_s(std::uint64_t now_epoch_s) noexcept {
     const auto secs = std::chrono::duration_cast<std::chrono::seconds>(now).count();
     return secs > 0 ? static_cast<std::uint64_t>(secs) : 1ULL;
 }
+
+constexpr const char *backup_note = "backup.state"; // The time and the code of the last backup
 
 class LeaseGuard {
 public:
@@ -271,6 +275,7 @@ Status StorageEngine::load_locked(const StorageConfig &cfg, const OpenSteps &ste
     archived_segment_ = 0;
     archived_lsn_ = 0;
     archive_status_ = UGARIT_OK;
+    load_backup_note();
     last_seal_ = std::chrono::steady_clock::now();
     {
         const std::lock_guard sizes(log_sizes_mu_);
@@ -702,6 +707,49 @@ Status StorageEngine::sweep_orphans(
         out_result);
 }
 
+void StorageEngine::load_backup_note() {
+    const std::lock_guard note(backup_note_mu_);
+    backup_status_ = UGARIT_OK;
+    backup_time_ = 0;
+    const auto path = data_dir_ + "/" + backup_note;
+    bool there = false;
+    std::unique_ptr<FileHandle> file;
+    std::array<char, 64> text{};
+    std::size_t size = 0;
+    if (!fs_->exists(path, &there).ok() || !there || !fs_->open(path, OpenOptions{.read = true}, &file).ok()) return;
+    const auto status = file->pread(0, text.data(), text.size(), &size);
+    (void)file->close();
+    if (!status.ok()) return;
+    // A file that cannot be read is no reason to keep the database closed.
+    const char *const end = text.data() + size;
+    std::int64_t time = 0;
+    ugarit_status_t code = UGARIT_OK;
+    const auto first = std::from_chars(text.data(), end, time);
+    if (first.ec != std::errc{} || first.ptr == end || *first.ptr != ' ' || time <= 0) return;
+    const auto second = std::from_chars(first.ptr + 1, end, code);
+    if (second.ec != std::errc{} || second.ptr == end || *second.ptr != '\n') return;
+    backup_time_ = time;
+    backup_status_ = code;
+}
+
+void StorageEngine::note_backup(const Status &status) {
+    const std::shared_lock lock(lifecycle_mu_);
+    if (!open_) return;
+    const std::lock_guard note(backup_note_mu_);
+    backup_status_ = status.code;
+    backup_time_ = static_cast<std::int64_t>(std::time(nullptr));
+    const auto text = std::to_string(backup_time_) + ' ' + std::to_string(backup_status_) + '\n';
+    const auto path = data_dir_ + "/" + backup_note;
+    std::unique_ptr<FileHandle> file;
+    auto written = fs_->open(path + ".tmp", OpenOptions{.read = true, .write = true, .create = true, .truncate = true}, &file);
+    if (!written.ok()) return;
+    written = file->pwrite(0, text.data(), text.size());
+    if (written.ok()) written = file->fsync();
+    const auto closed = file->close();
+    if (written.ok() && closed.ok()) written = fs_->atomic_replace(path + ".tmp", path);
+    if (written.ok()) (void)fs_->sync_dir(data_dir_);
+}
+
 Status StorageEngine::create_backup(
     const std::string &backup_dir,
     KeyProvider *kek_provider,
@@ -918,6 +966,11 @@ StorageStats StorageEngine::stats_locked() const {
     out.archives_log = !archive_dir_.empty();
     out.archive_status = archive_status_;
     out.archived_lsn = archived_lsn_;
+    {
+        const std::lock_guard note(backup_note_mu_);
+        out.backup_status = backup_status_;
+        out.backup_time = backup_time_;
+    }
     out.log_bytes = log_bytes_;
     out.max_log_bytes = max_log_bytes_;
     return out;

@@ -4,7 +4,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <mutex>
@@ -112,6 +114,37 @@ void test_keys_backup_and_archive() {
         options.discard_previous = true;
         CHECK(StorageEngine::restore_from_backup(nullptr, root + "/backup", restored.data_dir, cfg.backup_keys.get(), options, nullptr).ok());
         CHECK(engine.open(restored).ok() && read(engine, "a") == (all ? "after" : "before") && engine.close().ok());
+    }
+}
+
+// How the last backup ended is still known after closing, after a crash, and with a file that is damaged.
+void test_backup_note() {
+    struct Engine : StorageEngine {
+        using StorageEngine::note_backup;
+    };
+    const auto cfg = config("note");
+    const auto file = path_of(cfg.data_dir + "/backup.state");
+    CHECK(StorageEngine::init_fresh(cfg).ok());
+    Engine engine;
+    engine.note_backup(Status::Ok()); // Closed, so nothing happens.
+    CHECK(engine.open(cfg).ok() && engine.stats().backup_time == 0);
+    const auto start = static_cast<std::int64_t>(std::time(nullptr));
+    engine.note_backup(Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "The disk is full"));
+    const auto time = engine.stats().backup_time;
+    CHECK(time >= start && engine.stats().backup_status == UGARIT_ERR_IO);
+    CHECK(engine.close().ok() && engine.open(cfg).ok());
+    CHECK(engine.stats().backup_time == time && engine.stats().backup_status == UGARIT_ERR_IO);
+    engine.note_backup(Status::Ok());
+    {
+        const auto copy = config("note_crash"); // As after a crash: without close
+        std::filesystem::copy(path_of(cfg.data_dir), path_of(copy.data_dir), std::filesystem::copy_options::recursive);
+        Engine other;
+        CHECK(other.open(copy).ok() && other.stats().backup_time >= time && other.stats().backup_status == UGARIT_OK);
+    }
+    for (const char *text : {"", "12", "abc 0\n", "-5 0\n", "123 x\n", "123 0"}) {
+        CHECK(engine.close().ok());
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+        CHECK(engine.open(cfg).ok() && engine.stats().backup_time == 0 && engine.stats().backup_status == UGARIT_OK);
     }
 }
 
@@ -249,6 +282,7 @@ int main() {
     test_open_and_close(1U);
     test_open_and_close(2U);
     test_keys_backup_and_archive();
+    test_backup_note();
     test_upkeep();
     test_owner();
     test_readers_while_waiting();

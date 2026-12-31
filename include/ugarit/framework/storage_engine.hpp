@@ -93,6 +93,8 @@ struct StorageStats {
     bool archives_log = false;
     ugarit_status_t archive_status = UGARIT_OK; // Of the last copy to the archive
     std::uint64_t archived_lsn = 0;             // All log up to here is in the archive
+    ugarit_status_t backup_status = UGARIT_OK;  // Of the last backup, also of one before the last start
+    std::int64_t backup_time = 0;               // In seconds since 1970. 0: there was none
     std::uint64_t log_bytes = 0;     // Size of the finished log files that are still needed
     std::uint64_t max_log_bytes = 0; // 0 = left to wal_config
     std::uint32_t storage_format = 0;
@@ -215,6 +217,9 @@ protected:
     // Deletes the parts of the log that the last checkpoint covers.
     [[nodiscard]] Status remove_old_log_locked(bool also_what_stays = false);
     [[nodiscard]] StorageStats stats_locked() const;
+    // Remembers how a backup ended, in a file of the data folder. The owner calls it, because a backup can
+    // have more parts than those of the engine. Without space on the disk it is known until the engine closes.
+    void note_backup(const Status &status);
     // A backup or an archive in the data folder would mix with the files of the database.
     [[nodiscard]] static bool is_inside(const std::string &path, const std::string &folder);
 
@@ -254,6 +259,7 @@ private:
     [[nodiscard]] Status data_key(std::uint32_t id, std::string_view purpose, PageKey *out);
     std::uint64_t measure_log();       // Returns the part that a checkpoint would make superfluous
     void archive_log_locked(bool now); // Needs backup_mu_
+    void load_backup_note();
     void write_checkpoint_in_time(Upkeep &state, bool checkpoints, std::stop_token stop);
 
     ugarit_uuid_t db_uuid_{};
@@ -272,6 +278,9 @@ private:
     std::atomic<std::uint64_t> archived_segment_{0};
     std::atomic<std::uint64_t> archived_lsn_{0};
     std::atomic<ugarit_status_t> archive_status_{UGARIT_OK};
+    mutable std::mutex backup_note_mu_; // Locked after lifecycle_mu_
+    ugarit_status_t backup_status_ = UGARIT_OK;
+    std::int64_t backup_time_ = 0;
 };
 
 } // namespace ugarit::framework

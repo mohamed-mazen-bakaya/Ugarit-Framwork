@@ -75,6 +75,7 @@ These parts know tables and columns, but no SQL. UgaritDB and other programs bui
 | `onnx.hpp`, `training.hpp`, `models.hpp` | Models: running, training, and their use for one row |
 | `forecasting.hpp` | How a series of numbers goes on in time, with ranges and a check against the past |
 | `components.hpp` | The versions of the built-in parts, and which of them have a known security problem |
+| `extensions.hpp` | Extensions in one text file: their version, what they need, the way of an upgrade, and signatures with Ed25519 |
 | `use_log.hpp` | When each object was last read and changed, to find those that nobody uses |
 | `kafka.hpp`, `postgres_client.hpp`, `odbc.hpp` | Clients for other servers |
 | `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `options.hpp` | Messages when a number crosses a limit, and the settings and passwords of a program |

@@ -379,6 +379,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-d17b198851a0c219",
+      "fileName": "include/ugarit/framework/extensions.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c100b76ff1de697f80fc3aaab899c98fdd1f22543e633b4c14b11fc4cd8f76e7"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-05c194b84ebe588d",
       "fileName": "include/ugarit/framework/filesystem.hpp",
       "checksums": [
@@ -1411,6 +1423,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-da18960d872a13bf",
+      "fileName": "src/cpp/extensions.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "b1b0fdd7059c1c5b68b4b48e83c3945c49a8586dcfeec5e5a970f4c131404c6b"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-a7603c79091bac17",
       "fileName": "src/cpp/fault_filesystem.cpp",
       "checksums": [
@@ -2170,6 +2194,11 @@
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-d17b198851a0c219"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-05c194b84ebe588d"
     },
     {
@@ -2596,6 +2625,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-6cad0ffa53055ad9"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-da18960d872a13bf"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

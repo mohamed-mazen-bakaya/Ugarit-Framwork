@@ -568,6 +568,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/extensions.hpp",
+      "name": "include/ugarit/framework/extensions.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c100b76ff1de697f80fc3aaab899c98fdd1f22543e633b4c14b11fc4cd8f76e7"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/filesystem.hpp",
       "name": "include/ugarit/framework/filesystem.hpp",
       "version": "1.0.0",
@@ -2190,6 +2209,25 @@
         {
           "alg": "SHA-256",
           "content": "d30b0960c1974c53424e7c1e49e179b566bc63fa162238625b8009027fe2e6db"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/extensions.cpp",
+      "name": "src/cpp/extensions.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b1b0fdd7059c1c5b68b4b48e83c3945c49a8586dcfeec5e5a970f4c131404c6b"
         }
       ],
       "licenses": [

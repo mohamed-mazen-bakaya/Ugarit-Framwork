@@ -30,6 +30,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <linux/sockios.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #if __has_include(<linux/landlock.h>)
@@ -312,7 +313,16 @@ constexpr std::array forbidden = {
     SYS_socket, SYS_connect, SYS_bind, SYS_listen, SYS_accept4, SYS_ptrace, SYS_process_vm_readv, SYS_process_vm_writev, SYS_kill, SYS_tkill, SYS_rt_sigqueueinfo,
     SYS_rt_tgsigqueueinfo, SYS_mount, SYS_umount2, SYS_unshare, SYS_setns, SYS_pivot_root, SYS_chroot, SYS_bpf, SYS_perf_event_open, SYS_keyctl, SYS_add_key, SYS_request_key,
     SYS_shmget, SYS_msgget, SYS_semget, SYS_mq_open, SYS_userfaultfd, SYS_kexec_load, SYS_init_module, SYS_finit_module, SYS_delete_module, SYS_reboot, SYS_swapon, SYS_swapoff,
-    SYS_name_to_handle_at, SYS_open_by_handle_at,
+    SYS_name_to_handle_at, SYS_open_by_handle_at, SYS_kcmp, SYS_setpriority, SYS_ioprio_set, SYS_migrate_pages, SYS_move_pages,
+    // Landlock leaves these to the owner of a file, and the process can have the same user as its owner.
+    SYS_fchmod, SYS_fchmodat, SYS_fchown, SYS_fchownat, SYS_utimensat, SYS_setxattr, SYS_lsetxattr, SYS_fsetxattr, SYS_removexattr, SYS_lremovexattr, SYS_fremovexattr,
+    SYS_truncate, // Landlock knows it from Linux 6.2 on.
+    452,          // fchmodat2
+    463, 466,     // setxattrat, removexattrat
+    469,          // file_setattr
+#ifdef SYS_chmod
+    SYS_chmod, SYS_chown, SYS_lchown, SYS_utime, SYS_utimes, SYS_futimesat,
+#endif
 #ifdef SYS_fork
     SYS_fork,
 #endif
@@ -332,9 +342,9 @@ constexpr std::array forbidden = {
 
 bool forbid_calls() {
     constexpr auto count = forbidden.size();
-    constexpr std::size_t nr = offsetof(seccomp_data, nr), arch = offsetof(seccomp_data, arch), first = offsetof(seccomp_data, args);
+    constexpr std::size_t nr = offsetof(seccomp_data, nr), arch = offsetof(seccomp_data, arch), first = offsetof(seccomp_data, args), second = first + sizeof(std::uint64_t);
     constexpr std::uint32_t refuse = SECCOMP_RET_ERRNO | EPERM;
-    std::array<sock_filter, count + 20U> program{};
+    std::array<sock_filter, count + 64U> program{};
     std::size_t n = 0;
     const auto add = [&](sock_filter one) { program[n++] = one; };
     add(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arch));
@@ -358,6 +368,25 @@ bool forbid_calls() {
     add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(::getpid()), 0, 1)); // It may stop itself.
     add(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
     add(BPF_STMT(BPF_RET | BPF_K, refuse));
+    // These take the number of any process of the same user. 0 is the caller.
+    for (const auto call : {SYS_prlimit64, SYS_sched_setaffinity, SYS_sched_setparam, SYS_sched_setscheduler, SYS_sched_setattr}) {
+        add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(call), 0, 4));
+        add(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, first));
+        add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0U, 0, 1));
+        add(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+        add(BPF_STMT(BPF_RET | BPF_K, refuse));
+    }
+    // A file can send a signal to its owner, and the owner can be any process of the same user.
+    const auto refuse_command = [&](auto call, std::initializer_list<std::uint32_t> commands) {
+        auto left = static_cast<std::uint8_t>(commands.size());
+        add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(call), 0, static_cast<std::uint8_t>(left + 3U)));
+        add(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, second));
+        for (const auto command : commands) add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, command, left--, 0));
+        add(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+        add(BPF_STMT(BPF_RET | BPF_K, refuse));
+    };
+    refuse_command(SYS_fcntl, {F_SETOWN, 10U /* F_SETSIG */, 15U /* F_SETOWN_EX */});
+    refuse_command(SYS_ioctl, {FIOSETOWN, SIOCSPGRP});
     for (std::size_t i = 0; i < count; ++i) add(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(forbidden[i]), static_cast<std::uint8_t>(count - i), 0));
     add(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
     add(BPF_STMT(BPF_RET | BPF_K, refuse));

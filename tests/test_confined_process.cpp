@@ -16,9 +16,19 @@
 #include <winsock2.h>
 #include <windows.h>
 #else
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <netinet/in.h>
+#if defined(__linux__)
+#include <sched.h>
+#include <sys/ioctl.h>
+#include <sys/xattr.h>
+#endif
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -61,6 +71,43 @@ bool opens_socket() {
 #endif
 }
 
+#if defined(__linux__)
+// What it can do to its owner, which can be a process of the same user
+std::string touches_owner(pid_t owner) {
+    std::string done;
+    const auto note = [&](const char *what, bool worked) { if (worked) done += std::string(done.empty() ? "" : ", ") + what; };
+    rlimit limit{};
+    note("limits", ::prlimit(owner, RLIMIT_CORE, nullptr, &limit) == 0);
+    cpu_set_t processors;
+    CPU_ZERO(&processors);
+    CPU_SET(0, &processors);
+    note("processors", ::sched_setaffinity(owner, sizeof(processors), &processors) == 0);
+    note("priority", ::setpriority(PRIO_PROCESS, static_cast<id_t>(owner), 1) == 0);
+    const sched_param plan{};
+    note("schedule", ::sched_setscheduler(owner, SCHED_BATCH, &plan) == 0);
+    note("signals of a file", ::fcntl(0, F_SETOWN, owner) == 0);
+    note("another signal of a file", ::fcntl(0, F_SETSIG, SIGKILL) == 0);
+    const int one = owner;
+    note("signals of a device", ::ioctl(0, FIOSETOWN, &one) == 0 || errno != EPERM);
+    // Its own limits it may still read.
+    note("not even its own limits", ::getrlimit(RLIMIT_NOFILE, &limit) != 0);
+    return done.empty() ? "nothing" : done;
+}
+std::string changes_file(const char *file) {
+    std::string done;
+    const auto note = [&](const char *what, bool worked) { if (worked) done += std::string(done.empty() ? "" : ", ") + what; };
+    note("rights", ::chmod(file, 0777) == 0);
+    note("owner", ::chown(file, ::getuid(), ::getgid()) == 0);
+    note("times", ::utimes(file, nullptr) == 0);
+    note("attributes", ::setxattr(file, "user.x", "x", 1U, 0) == 0);
+    note("size", ::truncate(file, 1) == 0);
+    note("name", ::rename(file, (std::string(file) + "2").c_str()) == 0);
+    note("link", ::link(file, (std::string(file) + "3").c_str()) == 0);
+    note("removal", ::unlink(file) == 0);
+    return done.empty() ? "nothing" : done;
+}
+#endif
+
 std::string answer(const std::string &question) {
     const auto yes = [](bool value) { return std::string(value ? "yes" : "no"); };
     const auto rest = question.size() > 2U ? question.substr(2) : std::string();
@@ -98,6 +145,10 @@ std::string answer(const std::string &question) {
         return "no";
 #endif
     }
+#if defined(__linux__)
+    case 'o': return touches_owner(static_cast<pid_t>(std::stol(rest)));
+    case 'c': return changes_file(rest.c_str());
+#endif
     case 'x': std::_Exit(3);
     case 'f':
         for (volatile unsigned n = 0;; n = n + 1U) {}
@@ -198,6 +249,10 @@ int main(int argc, char **argv) {
     if (walls.network) {
         check(said(*process, "s") == "no", "The network");
         check(said(*process, "k " + std::to_string(::getpid())) == "no", "A signal to its owner");
+#if defined(__linux__)
+        check(said(*process, "o " + std::to_string(::getpid())) == "nothing", "Its owner stays as it is");
+        if (walls.files) check(said(*process, "c " + (open / "public.txt").string()) == "nothing" && said(*process, "c " + (closed / "secret.txt").string()) == "nothing", "Files stay as they are");
+#endif
     }
 #endif
     if (program.max_memory != 0U) check(said(*process, "m") == "no", "Its memory has a limit");

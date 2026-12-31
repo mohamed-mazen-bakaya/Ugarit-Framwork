@@ -1,0 +1,15 @@
+{"component": "Ugarit-Framwork", "version": "1.0.0", "apis": [
+  {"kind": "TYPE", "name": "ugarit_status_t", "since": "1.0.0", "form": "int32_t ugarit_status_t"},
+  {"kind": "ENUM", "name": "ugarit_status_code", "since": "1.0.0", "parts": ["UGARIT_OK=0", "UGARIT_ERR_INVALID_ARG=1", "UGARIT_ERR_NOT_FOUND=2", "UGARIT_ERR_ALREADY_EXISTS=3", "UGARIT_ERR_IO=4", "UGARIT_ERR_CORRUPTION=5", "UGARIT_ERR_PERMISSION_DENIED=6", "UGARIT_ERR_WRITE_BUSY=7", "UGARIT_ERR_STALE_SNAPSHOT=8", "UGARIT_ERR_POISONED=9", "UGARIT_ERR_LIMIT_EXCEEDED=10", "UGARIT_ERR_TLS=11", "UGARIT_ERR_STALE_GENERATION=12", "UGARIT_ERR_KEY_MISMATCH=13", "UGARIT_ERR_READ_ONLY=14"]},
+  {"kind": "TYPE", "name": "ugarit_uuid_t", "since": "1.0.0", "form": "struct ugarit_uuid{uint8_t bytes[16];}ugarit_uuid_t"},
+  {"kind": "TYPE", "name": "ugarit_slice_t", "since": "1.0.0", "form": "struct ugarit_slice{const uint8_t *data;size_t len;}ugarit_slice_t"},
+  {"kind": "TYPE", "name": "ugarit_mut_slice_t", "since": "1.0.0", "form": "struct ugarit_mut_slice{uint8_t *data;size_t len;size_t cap;}ugarit_mut_slice_t"},
+  {"kind": "FUNCTION", "name": "ugarit_abi_version", "since": "1.0.0", "form": "uint32_t ugarit_abi_version(void)"},
+  {"kind": "FUNCTION", "name": "ugarit_status_is_valid", "since": "1.0.0", "form": "int ugarit_status_is_valid(ugarit_status_t status)"},
+  {"kind": "FUNCTION", "name": "ugarit_status_name", "since": "1.0.0", "form": "const char *ugarit_status_name(ugarit_status_t status)"}
+], "not_released": [
+  "CONSTANT UGARIT_ABI_VERSION_MAJOR",
+  "CONSTANT UGARIT_ABI_VERSION_MINOR",
+  "CONSTANT UGARIT_ABI_VERSION_PATCH",
+  "ENUM ugarit_abi_limits"
+]}

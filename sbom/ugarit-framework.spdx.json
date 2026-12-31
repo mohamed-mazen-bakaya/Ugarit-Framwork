@@ -859,6 +859,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-31d48b21eb9e7c00",
+      "fileName": "include/ugarit/framework/released_apis.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "0bb970a988a9af706583e273dee76c48f272ab2f9705641abaa99e9d642f47e4"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-88de552be835949d",
       "fileName": "include/ugarit/framework/removal.hpp",
       "checksums": [
@@ -1915,6 +1927,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-45b95135b3416fe7",
+      "fileName": "src/cpp/released_apis.cpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "6163f16b937f4d2b483c55d81c5718b33aa7b366372511edff8f28a0d41621a3"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-802affebbf15cf8d",
       "fileName": "src/cpp/removal.cpp",
       "checksums": [
@@ -2514,6 +2538,11 @@
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-31d48b21eb9e7c00"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-88de552be835949d"
     },
     {
@@ -2950,6 +2979,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-3ead066e9d368b2c"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-45b95135b3416fe7"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

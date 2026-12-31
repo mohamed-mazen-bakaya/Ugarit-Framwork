@@ -79,6 +79,7 @@ These parts know tables and columns, but no SQL. UgaritDB and other programs bui
 | `cron.hpp` | Schedules as in cron, and when they come next |
 | `extensions.hpp` | Extensions in one text file: their version, what they need, the way of an upgrade, and signatures with Ed25519 |
 | `extension_hub.hpp` | A folder with extensions and its signed index: search, and the order in which to install what belongs together |
+| `released_apis.hpp` | The list of what others may rely on, compared with the code and with the version before |
 | `use_log.hpp` | When each object was last read and changed, to find those that nobody uses |
 | `kafka.hpp`, `postgres_client.hpp`, `odbc.hpp` | Clients for other servers |
 | `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `options.hpp` | Messages when a number crosses a limit, and the settings and passwords of a program |
@@ -100,6 +101,13 @@ The C++ API lets a SCRAM server session fetch an existing verifier from
 an application-owned catalog. The caller supplies salt, iteration count and
 verifier keys. The existing in-memory store constructor continues to work.
 The C ABI is unchanged.
+
+## Released APIs
+
+[`released-apis.json`](released-apis.json) lists what other programs may rely on: the functions and types of `ugarit_abi.h`. The C++ headers are not in it
+and can change with every version. The test `c11_released_apis_of_framework` fails when the header and the list differ. What is released
+keeps its form, and can only get more parts. Before something goes, it is marked with `outdated`, and stays for the whole next main version.
+`compare_with_version_before()` finds what breaks this rule. UgaritScript and UgaritDB have lists of their own in the same format.
 
 ## Standards & ABI Boundary
 - **Paths** are UTF-8 on all systems, also on Windows. `path_of()` and `utf8_of()` convert them for the standard library.

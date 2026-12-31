@@ -1328,6 +1328,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/released_apis.hpp",
+      "name": "include/ugarit/framework/released_apis.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0bb970a988a9af706583e273dee76c48f272ab2f9705641abaa99e9d642f47e4"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/removal.hpp",
       "name": "include/ugarit/framework/removal.hpp",
       "version": "1.0.0",
@@ -2988,6 +3007,25 @@
         {
           "alg": "SHA-256",
           "content": "7497331af900b81d4331c3b9d4cc936da10b152248a9acaf938afb19e3e88974"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/released_apis.cpp",
+      "name": "src/cpp/released_apis.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6163f16b937f4d2b483c55d81c5718b33aa7b366372511edff8f28a0d41621a3"
         }
       ],
       "licenses": [

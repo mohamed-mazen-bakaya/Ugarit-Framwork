@@ -109,8 +109,10 @@ bool decode_wal_del(const std::vector<std::uint8_t> &body, std::string *out_key)
 
 // Encrypts or decrypts the body of a log record in place. The key belongs to one run of
 // the server, so transaction and position in it never give the same nonce twice.
+// With a sealer it encrypts, and without one it decrypts with the key.
 Status seal_log_body(const std::array<std::uint8_t, 32> &key, WalRecordType type, std::uint64_t tx_id, std::uint32_t number,
-                     bool seal, std::vector<std::uint8_t> *body) {
+                     ugarit_crypto_sealer_t *sealer, std::vector<std::uint8_t> *body) {
+    const bool seal = sealer != nullptr;
     std::array<std::uint8_t, 12> nonce{};
     write_le64(nonce.data(), tx_id);
     write_le32(nonce.data() + 8U, number);
@@ -118,7 +120,7 @@ Status seal_log_body(const std::array<std::uint8_t, 32> &key, WalRecordType type
     if (!seal && body->size() < kTagBytes) return Status::Error(UGARIT_ERR_CORRUPTION, StatusDetail::NONE, "An encrypted log record is too short");
     const std::size_t size = seal ? body->size() : body->size() - kTagBytes;
     std::vector<std::uint8_t> out(seal ? size + kTagBytes : size);
-    const auto code = seal ? ugarit_crypto_aes256_gcm_encrypt(key.data(), nonce.data(), &aad, 1U, body->data(), size, out.data(), out.data() + size)
+    const auto code = seal ? ugarit_crypto_sealer_seal(sealer, nonce.data(), &aad, 1U, body->data(), size, out.data(), out.data() + size)
                            : ugarit_crypto_aes256_gcm_decrypt(key.data(), nonce.data(), &aad, 1U, body->data(), size, body->data() + size, out.data());
     if (code != UGARIT_OK) {
         return Status::Error(seal ? code : UGARIT_ERR_KEY_MISMATCH, StatusDetail::NONE,
@@ -888,7 +890,7 @@ Status MvccStore::read_write(const WalRecord &record, const LogKey *key, std::ui
     std::vector<std::uint8_t> opened;
     if (key != nullptr) {
         opened = record.body;
-        const Status st = seal_log_body(key->key, record.type, record.tx_id, number, false, &opened);
+        const Status st = seal_log_body(key->key, record.type, record.tx_id, number, nullptr, &opened);
         if (!st.ok()) return st;
     }
     const auto &body = key != nullptr ? opened : record.body;
@@ -966,12 +968,16 @@ Status MvccStore::append_to_log(WalEngine &wal, std::uint64_t tx_id, const LogEn
     batch.reserve(std::min<std::size_t>(entry.writes.size(), 100000U) + 2U);
     Status st = add({WalRecordType::BEGIN, tx_id, 0U, std::move(begin)});
     std::uint32_t number = 0;
+    // One for all records of the transaction, because preparing the key costs more than encrypting a small row.
+    const std::unique_ptr<ugarit_crypto_sealer_t, decltype(&ugarit_crypto_sealer_free)> sealer(
+        log_key_ ? ugarit_crypto_sealer_new(log_session_.key.data()) : nullptr, ugarit_crypto_sealer_free);
+    if (log_key_ && !sealer) return Status::Error(UGARIT_ERR_IO, StatusDetail::NONE, "The key of the log cannot be prepared");
     for (const auto &change : entry.writes) {
         if (!st.ok()) return st;
         const auto type = change.value ? WalRecordType::PUT : WalRecordType::DELETE_KEY;
         auto body = change.value ? encode_wal_put(change.key, *change.value) : encode_wal_del(change.key);
         if (log_key_) {
-            st = seal_log_body(log_session_.key, type, tx_id, number, true, &body);
+            st = seal_log_body(log_session_.key, type, tx_id, number, sealer.get(), &body);
             if (!st.ok()) return st;
         }
         ++number;

@@ -133,6 +133,48 @@ ugarit_status_t ugarit_crypto_pbkdf2_hmac_sha256(
     return ok == 1 ? UGARIT_OK : UGARIT_ERR_IO;
 }
 
+// The key and the length of the nonce are set already.
+static ugarit_status_t seal_with(EVP_CIPHER_CTX *ctx, const uint8_t iv[12], const uint8_t *aad, size_t aad_len,
+                                 const uint8_t *pt, size_t pt_len, uint8_t *ct_out, uint8_t tag_out[16]) {
+    if (!iv || !tag_out || (!aad && aad_len > 0U) || (!pt && pt_len > 0U) || (!ct_out && pt_len > 0U) ||
+        aad_len > (size_t)INT_MAX || pt_len > (size_t)INT_MAX) {
+        return UGARIT_ERR_INVALID_ARG;
+    }
+    int outl = 0;
+    if (EVP_EncryptInit_ex(ctx, NULL, NULL, NULL, iv) != 1 ||
+        (aad_len > 0U && EVP_EncryptUpdate(ctx, NULL, &outl, aad, (int)aad_len) != 1)) {
+        return UGARIT_ERR_IO;
+    }
+    outl = 0;
+    if ((pt_len > 0U && EVP_EncryptUpdate(ctx, ct_out, &outl, pt, (int)pt_len) != 1) ||
+        EVP_EncryptFinal_ex(ctx, ct_out ? (ct_out + outl) : NULL, &outl) != 1 ||
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag_out) != 1) {
+        return UGARIT_ERR_IO;
+    }
+    return UGARIT_OK;
+}
+
+// An EVP_CIPHER_CTX under another name, so that the header needs no OpenSSL.
+ugarit_crypto_sealer_t *ugarit_crypto_sealer_new(const uint8_t key[32]) {
+    EVP_CIPHER_CTX *ctx = key ? EVP_CIPHER_CTX_new() : NULL;
+    if (ctx && (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) != 1 ||
+                EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) != 1 ||
+                EVP_EncryptInit_ex(ctx, NULL, NULL, key, NULL) != 1)) {
+        EVP_CIPHER_CTX_free(ctx);
+        ctx = NULL;
+    }
+    return (ugarit_crypto_sealer_t *)ctx;
+}
+
+void ugarit_crypto_sealer_free(ugarit_crypto_sealer_t *sealer) {
+    EVP_CIPHER_CTX_free((EVP_CIPHER_CTX *)sealer);
+}
+
+ugarit_status_t ugarit_crypto_sealer_seal(ugarit_crypto_sealer_t *sealer, const uint8_t iv[12], const uint8_t *aad, size_t aad_len,
+                                          const uint8_t *pt, size_t pt_len, uint8_t *ct_out, uint8_t tag_out[16]) {
+    return sealer ? seal_with((EVP_CIPHER_CTX *)sealer, iv, aad, aad_len, pt, pt_len, ct_out, tag_out) : UGARIT_ERR_INVALID_ARG;
+}
+
 ugarit_status_t ugarit_crypto_aes256_gcm_encrypt(
     const uint8_t key[32],
     const uint8_t iv[12],
@@ -142,41 +184,11 @@ ugarit_status_t ugarit_crypto_aes256_gcm_encrypt(
     size_t pt_len,
     uint8_t *ct_out,
     uint8_t tag_out[16]) {
-    if (!key || !iv || !tag_out || (!aad && aad_len > 0U) || (!pt && pt_len > 0U) || (!ct_out && pt_len > 0U)) {
-        return UGARIT_ERR_INVALID_ARG;
-    }
-    if (aad_len > (size_t)INT_MAX || pt_len > (size_t)INT_MAX) {
-        return UGARIT_ERR_INVALID_ARG;
-    }
-
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) {
-        return UGARIT_ERR_IO;
-    }
-
-    ugarit_status_t st = UGARIT_ERR_IO;
-    int outl = 0;
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) != 1 ||
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) != 1 ||
-        EVP_EncryptInit_ex(ctx, NULL, NULL, key, iv) != 1) {
-        goto cleanup;
-    }
-    if (aad_len > 0U && EVP_EncryptUpdate(ctx, NULL, &outl, aad, (int)aad_len) != 1) {
-        goto cleanup;
-    }
-    if (pt_len > 0U && EVP_EncryptUpdate(ctx, ct_out, &outl, pt, (int)pt_len) != 1) {
-        goto cleanup;
-    }
-    if (EVP_EncryptFinal_ex(ctx, ct_out ? (ct_out + outl) : NULL, &outl) != 1) {
-        goto cleanup;
-    }
-    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag_out) != 1) {
-        goto cleanup;
-    }
-    st = UGARIT_OK;
-
-cleanup:
-    EVP_CIPHER_CTX_free(ctx);
+    if (!key) return UGARIT_ERR_INVALID_ARG;
+    ugarit_crypto_sealer_t *sealer = ugarit_crypto_sealer_new(key);
+    if (!sealer) return UGARIT_ERR_IO;
+    const ugarit_status_t st = ugarit_crypto_sealer_seal(sealer, iv, aad, aad_len, pt, pt_len, ct_out, tag_out);
+    ugarit_crypto_sealer_free(sealer);
     return st;
 }
 

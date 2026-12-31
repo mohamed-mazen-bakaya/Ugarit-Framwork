@@ -479,7 +479,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5c407ad68c5e0bb53dd03b95e05bb1ce220c145d51513e0b8308490c6a4bf67d"
+          "content": "5f9e6a1aa839b4f5bf8071ff4e59b8966c810b87b34c8af1edba0948200e40f9"
         }
       ],
       "licenses": [
@@ -1923,7 +1923,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "338c9a06e4726b215084b101de79982bd02aa8aa0f9bc9ce3e95c2bf79fdc4e1"
+          "content": "ec94829534501b89815f02064e7939cffc09cd851eb065d6016d6c7ba6faa904"
         }
       ],
       "licenses": [
@@ -2759,7 +2759,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "cdf046a5067ae7002737212f1e4fef9a2d6d04fa536e7fdc0b57c6f545cc8397"
+          "content": "b1c93ad39a3a05b2ad1fe4656616ba0f3eaf5a60b60b3213b33a77fbb6190677"
         }
       ],
       "licenses": [

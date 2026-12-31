@@ -333,6 +333,29 @@ int main() {
             ugarit_crypto_ct_equal(dec.data(), reinterpret_cast<const std::uint8_t *>(pt.data()), pt.size()) != 1) {
             return 1;
         }
+        // A sealer gives for each of many pieces what a call of its own gives, also after an empty piece.
+        {
+            ugarit_crypto_sealer_t *sealer = ugarit_crypto_sealer_new(zero_key.data());
+            bool good = sealer != nullptr && ugarit_crypto_sealer_new(nullptr) == nullptr;
+            for (std::uint8_t number = 0; good && number < 40U; ++number) {
+                std::array<std::uint8_t, 12> nonce{};
+                nonce[11] = number;
+                const std::vector<std::uint8_t> plain(static_cast<std::size_t>(number % 5U) * 13U, number);
+                std::vector<std::uint8_t> sealed(plain.size());
+                std::vector<std::uint8_t> back(plain.size());
+                std::array<std::uint8_t, 16> mark{};
+                good = ugarit_crypto_sealer_seal(sealer, nonce.data(), &number, 1U, plain.data(), plain.size(), sealed.data(), mark.data()) == UGARIT_OK &&
+                       ugarit_crypto_aes256_gcm_decrypt(zero_key.data(), nonce.data(), &number, 1U, sealed.data(), sealed.size(), mark.data(), back.data()) == UGARIT_OK &&
+                       back == plain;
+            }
+            good = good && ugarit_crypto_sealer_seal(sealer, zero_iv.data(), nullptr, 0U, zero_pt.data(), zero_pt.size(), kat_ct.data(), kat_tag.data()) == UGARIT_OK &&
+                   std::memcmp(kat_ct.data(), exp_ct.data(), 16) == 0 && std::memcmp(kat_tag.data(), exp_tag.data(), 16) == 0;
+            ugarit_crypto_sealer_free(sealer);
+            if (!good) {
+                std::cerr << "The sealer does not give what single calls give\n";
+                return 1;
+            }
+        }
         tag[0] ^= 0x01U;
         if (ugarit_crypto_aes256_gcm_decrypt(
                 key.data(),

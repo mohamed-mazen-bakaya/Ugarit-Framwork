@@ -50,6 +50,21 @@ UGARIT_API ugarit_status_t ugarit_crypto_pbkdf2_hmac_sha256(
     size_t out_len);
 
 /* Internal static-lib AES-GCM helpers (not exported as UGARIT_API) */
+// Encrypts many small pieces with one key, as ugarit_crypto_aes256_gcm_encrypt does with each,
+// but prepares the key only once. For one thread at a time. NULL when there is no memory.
+typedef struct ugarit_crypto_sealer ugarit_crypto_sealer_t;
+ugarit_crypto_sealer_t *ugarit_crypto_sealer_new(const uint8_t key[32]);
+void ugarit_crypto_sealer_free(ugarit_crypto_sealer_t *sealer);
+ugarit_status_t ugarit_crypto_sealer_seal(
+    ugarit_crypto_sealer_t *sealer,
+    const uint8_t iv[12],
+    const uint8_t *aad,
+    size_t aad_len,
+    const uint8_t *pt,
+    size_t pt_len,
+    uint8_t *ct_out,
+    uint8_t tag_out[16]);
+
 ugarit_status_t ugarit_crypto_aes256_gcm_encrypt(
     const uint8_t key[32],
     const uint8_t iv[12],

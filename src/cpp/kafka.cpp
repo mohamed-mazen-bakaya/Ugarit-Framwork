@@ -15,6 +15,7 @@ namespace {
 
 constexpr std::chrono::seconds answer_time{20}, write_time{15}, idle_time{60};
 constexpr std::size_t max_answer = 128U * 1024U * 1024U, fetch_bytes = 8U * 1024U * 1024U;
+constexpr std::size_t enough_unpacked = 32U * 1024U * 1024U; // In one fetch. A few packed bytes can become very many.
 
 Status error(ugarit_status_t code, std::string message) { return Status::Error(code, StatusDetail::NONE, std::move(message)); }
 
@@ -156,7 +157,8 @@ std::string unpack_snappy(std::string_view in) {
     };
     constexpr std::string_view magic("\x82SNAPPY\0", 8U);
     if (!in.starts_with(magic)) return block(in);
-    Reader from(in.substr(16U)); // Programs in Java write several blocks.
+    Reader from(in); // Programs in Java write several blocks.
+    (void)from.take(16U);
     std::string out;
     while (!from.rest.empty()) {
         out += block(from.bytes());
@@ -224,6 +226,7 @@ struct Client {
     std::map<std::string, Line> lines;               // By address
     std::map<std::int32_t, std::string> brokers;     // Their addresses
     std::map<std::pair<std::string, std::int32_t>, std::int32_t> leaders;
+    std::size_t unpacked = 0; // Memory for the messages of this fetch
     bool newer = false; // The topic needs version 10 of the request for messages, which servers before Kafka 2.1 do not know.
 
     std::string option(std::string_view name) const {
@@ -408,6 +411,8 @@ struct Client {
             const auto writer = body.get<std::int64_t>();
             (void)body.take(6U);
             const auto count = body.get<std::int32_t>();
+            if (first < 0 || last < 0 || first > INT64_MAX - INT32_MAX - 1) throw Damaged{};
+            if (unpacked >= enough_unpacked) return Status::Ok(); // The next fetch goes on here.
             auto &next = out.next[partition];
             next = std::max(next, first + last + 1);
             // What a transaction wrote that was given up counts from its first message to its end.
@@ -417,18 +422,18 @@ struct Client {
                 continue;
             }
             if ((attributes & 16U) != 0U && given_up.contains(writer)) continue;
-            std::string unpacked;
+            std::string plain;
             switch (attributes & 7U) {
             case 0: break;
             case 1:
-                if (!parquet::unpack_gzip(bytes_of(body.rest), max_answer, unpacked)) throw Damaged{};
+                if (!parquet::unpack_gzip(bytes_of(body.rest), max_answer, plain)) throw Damaged{};
                 break;
-            case 2: unpacked = unpack_snappy(body.rest); break;
-            case 3: unpacked = unpack_lz4(body.rest); break;
-            case 4: unpacked = unpack_zstd(body.rest); break;
+            case 2: plain = unpack_snappy(body.rest); break;
+            case 3: plain = unpack_lz4(body.rest); break;
+            case 4: plain = unpack_zstd(body.rest); break;
             default: return error(UGARIT_ERR_INVALID_ARG, "The topic has messages with a compression that this client does not know");
             }
-            Reader all((attributes & 7U) == 0U ? body.rest : std::string_view(unpacked));
+            Reader all((attributes & 7U) == 0U ? body.rest : std::string_view(plain));
             for (std::int32_t i = 0; i < count; ++i) {
                 const auto bytes = all.varying();
                 if (bytes < 0) throw Damaged{};
@@ -438,10 +443,14 @@ struct Client {
                 message.partition = partition;
                 message.millis = (attributes & 8U) != 0U ? newest : time;
                 const auto later = one.varying();
-                if ((attributes & 8U) == 0U) message.millis += later;
-                message.offset = first + one.varying();
+                if ((attributes & 8U) == 0U) message.millis = static_cast<std::int64_t>(static_cast<std::uint64_t>(time) + static_cast<std::uint64_t>(later));
+                const auto place = one.varying();
+                if (place < 0 || place > last) throw Damaged{};
+                message.offset = first + place;
                 message.key = one.varying_bytes();
                 message.value = one.varying_bytes();
+                unpacked += sizeof(Message) + static_cast<std::size_t>(bytes);
+                if (unpacked > 4U * max_answer) return error(UGARIT_ERR_LIMIT_EXCEEDED, "Kafka: the messages that were sent together need too much memory (partition " + std::to_string(partition) + ")");
                 if (message.offset >= from) out.messages.push_back(std::move(message)); // A batch can begin before.
             }
         }
@@ -496,6 +505,7 @@ Status Consumer::offset(const std::string &topic, std::int32_t partition, bool f
 
 Status Consumer::fetch(const std::string &topic, const std::map<std::int32_t, std::int64_t> &from, std::chrono::milliseconds wait, Batch &out) {
     out = {};
+    client_->unpacked = 0;
     return client_->guarded([&] {
         std::map<std::string, std::vector<std::int32_t>> by_leader;
         Status status;

@@ -593,7 +593,7 @@ private:
 #endif
         try {
             run();
-        } catch (const std::bad_alloc &) {
+        } catch (const std::exception &) {
             // Only a login that fails gets here.
         }
     }
@@ -834,8 +834,8 @@ private:
             bool alive = false;
             try {
                 alive = serve(client);
-            } catch (const std::bad_alloc &) {
-                // Close this connection if allocating its buffers fails.
+            } catch (const std::exception &) {
+                // Such as no memory. Only this connection closes, not the server.
             }
             if (!alive) finish(client);
             lock.lock();

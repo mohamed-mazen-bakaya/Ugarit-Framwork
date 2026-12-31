@@ -87,7 +87,7 @@ std::string answer(const std::string &question) {
         return std::to_string(out);
     }
     case 'm': {
-        void *memory = std::malloc(1U << 30U);
+        void *volatile memory = std::malloc(1U << 30U); // volatile: the compiler must not leave it out
         if (memory != nullptr) std::memset(memory, 1, 1U << 30U);
         return yes(memory != nullptr);
     }

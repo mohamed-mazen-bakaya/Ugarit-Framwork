@@ -137,7 +137,11 @@ void test_backup_note() {
     engine.note_backup(Status::Ok());
     {
         const auto copy = config("note_crash"); // As after a crash: without close
-        std::filesystem::copy(path_of(cfg.data_dir), path_of(copy.data_dir), std::filesystem::copy_options::recursive);
+        std::filesystem::create_directories(path_of(copy.data_dir));
+        for (const auto &entry : std::filesystem::directory_iterator(path_of(cfg.data_dir))) {
+            if (entry.path().filename() == ".ugarit.lock") continue; // Windows lets nobody read the lock of an open database
+            std::filesystem::copy(entry.path(), path_of(copy.data_dir) / entry.path().filename(), std::filesystem::copy_options::recursive);
+        }
         Engine other;
         CHECK(other.open(copy).ok() && other.stats().backup_time >= time && other.stats().backup_status == UGARIT_OK);
     }

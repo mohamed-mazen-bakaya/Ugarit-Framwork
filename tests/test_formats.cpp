@@ -8,6 +8,8 @@
 #include "ugarit/framework/json.hpp"
 #include "ugarit/framework/keys.hpp"
 #include "ugarit/framework/logical_types.hpp"
+#include "ugarit/framework/parquet.hpp"
+#include "ugarit/framework/statement_limits.hpp"
 #include "ugarit/framework/statistics.hpp"
 #include "ugarit/framework/text_functions.hpp"
 #include "ugarit/framework/text_search.hpp"
@@ -164,6 +166,87 @@ void test_columns() {
     CHECK(known.ndv == 5U && std::fabs(statistics::compare(known, 1000.0, BinaryOp::Eq, std::string("text 1")) - 0.2) < 1e-9);
 }
 
+// A structure as Parquet writes it (Thrift, compact)
+struct Structure {
+    std::string out{};
+    int last = 0;
+
+    static std::string number(std::int64_t value) {
+        std::string text;
+        auto rest = (static_cast<std::uint64_t>(value) << 1U) ^ static_cast<std::uint64_t>(value >> 63);
+        for (; rest >= 128U; rest >>= 7U) text.push_back(static_cast<char>((rest & 127U) | 128U));
+        text.push_back(static_cast<char>(rest));
+        return text;
+    }
+    Structure &field(int id, int type, const std::string &value) {
+        out.push_back(static_cast<char>((static_cast<unsigned>(id - last) << 4U) | static_cast<unsigned>(type)));
+        out += value;
+        last = id;
+        return *this;
+    }
+    Structure &whole(int id, std::int64_t value) { return field(id, 5, number(value)); }
+    Structure &large(int id, std::int64_t value) { return field(id, 6, number(value)); }
+    Structure &name(int id) { return field(id, 8, "\1a"); }
+    Structure &list(int id, int type, unsigned count, const std::string &values) { return field(id, 9, static_cast<char>((count << 4U) | static_cast<unsigned>(type)) + values); }
+    [[nodiscard]] std::string done() const { return out + '\0'; }
+};
+
+// Reads a file with one column "a" and one row group, which says what it wants about itself.
+Status read_parquet(std::int64_t physical, const std::string &pages, std::int64_t rows, const std::string &column, std::vector<std::string> &out) {
+    const auto chunk = Structure{}.field(3, 12, Structure{}.list(3, 8, 1U, "\1a").whole(4, 0).large(5, rows).large(7, static_cast<std::int64_t>(pages.size())).large(9, 4).done()).done();
+    const auto description = Structure{}
+                                 .list(2, 12, 2U, Structure{}.name(4).whole(5, 1).done() + Structure{}.whole(1, physical).whole(3, 0).name(4).done())
+                                 .list(4, 12, 1U, Structure{}.list(1, 12, 1U, chunk).large(3, rows).done())
+                                 .done();
+    const auto file = std::filesystem::temp_directory_path() / "ugarit_test_formats.parquet";
+    {
+        std::ofstream to(file, std::ios::binary);
+        to << "PAR1" << pages << description;
+        for (unsigned shift = 0; shift < 32U; shift += 8U) to.put(static_cast<char>((description.size() >> shift) & 255U));
+        to << "PAR1";
+    }
+    const auto status = parquet::read(file, {column}, [&](std::vector<Value> &&row, bool &) {
+        if (const auto *number = std::get_if<std::int64_t>(row.data())) out.push_back(std::to_string(*number));
+        else out.push_back(std::holds_alternative<std::string>(row[0]) ? text_of(row[0]) : std::string{});
+        return Status::Ok();
+    });
+    std::filesystem::remove(file);
+    return status;
+}
+
+void test_parquet_that_lies() {
+    std::vector<std::string> rows;
+    const std::string numbers("\1\0\0\0\0\0\0\0\2\0\0\0\0\0\0\0", 16U);
+    const auto newer = [&](std::int64_t levels, std::int64_t repeats) {
+        const auto head = Structure{}.whole(1, 2).whole(2, 0).whole(3, 2).whole(4, 0).whole(5, levels).whole(6, repeats).field(7, 2, {}).done();
+        return Structure{}.whole(1, 3).whole(2, 16).whole(3, 16).field(8, 12, head).done() + numbers;
+    };
+    CHECK(read_parquet(2, newer(0, 0), 2, "a", rows).ok() && rows == (std::vector<std::string>{"1", "2"}));
+    // Together these sizes are less than 0, so the page would begin before its own bytes.
+    rows.clear();
+    CHECK(read_parquet(2, newer(INT64_MAX, INT64_MAX - 6), 2, "a", rows).code == UGARIT_ERR_CORRUPTION && rows.empty());
+    CHECK(read_parquet(2, newer(-8, 0), 2, "a", rows).code == UGARIT_ERR_CORRUPTION && rows.empty());
+
+    // One text in the dictionary, and very many rows in a page of a few bytes that all have it
+    const std::int64_t length = 1'000'000, many = 1'000'000;
+    std::string text(static_cast<std::size_t>(length) + 4U, 'x');
+    for (unsigned i = 0; i < 4U; ++i) text[i] = static_cast<char>((length >> (8U * i)) & 255);
+    const auto pages = [&](std::int64_t count) {
+        const auto size = static_cast<std::int64_t>(text.size());
+        return Structure{}.whole(1, 2).whole(2, size).whole(3, size).field(7, 12, Structure{}.whole(1, 1).whole(2, 0).done()).done() + text +
+               Structure{}.whole(1, 0).whole(2, 5).whole(3, 5).field(5, 12, Structure{}.whole(1, count).whole(2, 8).whole(3, 3).whole(4, 3).done()).done() + std::string("\1\x80\x89\x7a\0", 5U);
+    };
+    CHECK(read_parquet(6, pages(3), 3, "a", rows).ok() && rows.size() == 3U && rows[2].size() == static_cast<std::size_t>(length));
+    rows.clear();
+    CHECK(read_parquet(6, pages(many), many, "a", rows).code == UGARIT_ERR_CORRUPTION && rows.empty());
+
+    // Rows without any page behind them, when nobody asks for the column
+    StatementLimits limits;
+    limits.deadline = StatementLimits::Clock::now() + std::chrono::milliseconds(20);
+    const StatementLimitsScope limited(limits);
+    CHECK(read_parquet(2, newer(0, 0), INT64_MAX, "", rows).code == UGARIT_ERR_LIMIT_EXCEEDED);
+}
+
 } // namespace
 
 int main() {
@@ -172,6 +255,7 @@ int main() {
     test_documents();
     test_texts_and_shapes();
     test_columns();
+    test_parquet_that_lies();
     std::cout << "ok\n";
     return 0;
 }

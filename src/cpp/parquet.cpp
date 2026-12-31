@@ -820,8 +820,9 @@ private:
 
         // The levels of a new page are before its compressed part.
         const bool newer = header.type == 3;
+        if (header.level_bytes < 0 || header.repeat_bytes < 0 || header.level_bytes > header.packed || header.repeat_bytes > header.packed) return damaged("the levels of a page");
         const auto before = newer ? header.level_bytes + header.repeat_bytes : 0;
-        if (header.level_bytes < 0 || header.repeat_bytes < 0 || before > header.packed || before > header.unpacked) return damaged("the levels of a page");
+        if (before > header.packed || before > header.unpacked) return damaged("the levels of a page");
         const auto levels_new = Bytes(packed).subspan(static_cast<std::size_t>(header.repeat_bytes), static_cast<std::size_t>(header.level_bytes));
         const auto rest = Bytes(packed).subspan(static_cast<std::size_t>(before));
         std::vector<std::uint8_t> plain(static_cast<std::size_t>(header.unpacked - before));
@@ -834,7 +835,7 @@ private:
         const auto count = static_cast<std::size_t>(header.values);
         if (header.type == 2) {
             std::vector<Value> values;
-            status = decode(0, bytes, count, values);
+            status = decode(0, bytes, count, values, held);
             if (status.ok()) dictionary_ = std::move(values);
             dictionary_held_.release();
             return status.ok() ? dictionary_held_.add(count * sizeof(Value) + plain.size()) : status;
@@ -866,7 +867,7 @@ private:
         status = held.add(count * sizeof(Value));
         if (!status.ok()) return status;
         std::vector<Value> values;
-        status = decode(header.encoding, bytes, present, values);
+        status = decode(header.encoding, bytes, present, values, held);
         if (!status.ok()) return status;
         if (present != count) {
             std::vector<Value> all(count);
@@ -893,9 +894,18 @@ private:
         }
     }
 
-    Status decode(std::int64_t encoding, Bytes bytes, std::size_t count, std::vector<Value> &out) {
+    Status decode(std::int64_t encoding, Bytes bytes, std::size_t count, std::vector<Value> &out, MemoryHold &held) {
         const auto physical = static_cast<Physical>(field_.physical);
         const auto too_short = [] { return damaged("a page has too few values"); };
+        // Beginnings that are shared and texts of the dictionary can make a small page very large.
+        std::size_t grown = 0;
+        const auto grow = [&](std::size_t size) {
+            constexpr std::size_t step = 1024U * 1024U;
+            const auto before = grown / step;
+            grown += size;
+            if (grown > max_page) return damaged("the size of a page");
+            return grown / step == before ? Status::Ok() : held.add((grown / step - before) * step);
+        };
         Value value;
         const auto add = [&](Bytes raw) {
             const auto status = convert(raw, value);
@@ -911,6 +921,10 @@ private:
                 std::uint32_t index = 0;
                 if (!runs.next(index)) return too_short();
                 if (index >= dictionary_.size()) return damaged("a number that is not in the dictionary");
+                if (const auto *text = std::get_if<std::string>(&dictionary_[index])) {
+                    const auto status = grow(text->size());
+                    if (!status.ok()) return status;
+                }
                 out.push_back(dictionary_[index]);
             }
             return Status::Ok();
@@ -984,7 +998,6 @@ private:
             if (!read_deltas(bytes, count, lengths, used) || lengths.size() < count) return too_short();
             bytes = bytes.subspan(used);
             std::vector<std::uint8_t> raw;
-            std::size_t total = 0;
             for (std::size_t i = 0; i < count; ++i) {
                 if (shared[i] < 0 || static_cast<std::uint64_t>(shared[i]) > raw.size() || lengths[i] < 0 || static_cast<std::uint64_t>(lengths[i]) > bytes.size()) return too_short();
                 raw.resize(static_cast<std::size_t>(shared[i]));
@@ -992,9 +1005,8 @@ private:
                 raw.insert(raw.end(), bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length));
                 bytes = bytes.subspan(length);
                 if (physical == Physical::Fixed && raw.size() != width()) return too_short();
-                total += raw.size();
-                if (total > max_page) return damaged("the size of a page"); // Beginnings that are shared can make a small page very large.
-                const auto status = add(raw);
+                auto status = grow(raw.size());
+                if (status.ok()) status = add(raw);
                 if (!status.ok()) return status;
             }
             return Status::Ok();
@@ -1121,6 +1133,7 @@ Status read(const std::filesystem::path &path, const std::vector<std::string> &n
             if (!status.ok()) return status;
         }
         for (std::int64_t r = 0; r < group.rows && !done; ++r) {
+            if ((r & 1023) == 0 && !(status = statement_limits.check_now()).ok()) return status; // Without columns there is no page that would do it.
             Row row(names.size());
             for (std::size_t c = 0; c < names.size(); ++c) {
                 if (readers[c]) status = readers[c]->next(row[c]);

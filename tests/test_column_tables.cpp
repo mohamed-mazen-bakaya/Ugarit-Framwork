@@ -3,6 +3,7 @@
 #include "ugarit/framework/config_file.hpp"
 #include "ugarit/framework/models.hpp"
 #include "ugarit/framework/options.hpp"
+#include "ugarit/framework/password_rules.hpp"
 #include "ugarit/framework/secret_file.hpp"
 #include "ugarit/framework/statistics.hpp"
 #include "ugarit/framework/storage_engine.hpp"
@@ -165,6 +166,8 @@ void test_settings() {
     std::uint32_t number = 0;
     CHECK(parse_u32("4294967295", number) && number == UINT32_MAX && !parse_u32("4294967296", number) && !parse_u32("", number) && !parse_u32("-1", number));
     CHECK(installed_memory() > 0U && is_on("yes") && !is_on("off") && option_text({{"a", "b"}}, "a") == "b" && find_option({}, "a") == nullptr);
+    CHECK(!password_length_allowed("seven77") && password_length_allowed("eight888"));
+    CHECK(password_length_allowed(std::string(1024U, 'x')) && !password_length_allowed(std::string(1025U, 'x')));
 #ifndef _WIN32
     SecretString secret;
     write("password\r\nmore");

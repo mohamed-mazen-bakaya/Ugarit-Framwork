@@ -763,6 +763,18 @@
       "copyrightText": "Copyright (c) 2026 Ugarit Project"
     },
     {
+      "SPDXID": "SPDXRef-File-9bd8cb035cc21e8a",
+      "fileName": "include/ugarit/framework/password_rules.hpp",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5f1e82d99c4ab5a56b67bee8e74e5a97969c21d0de3dce8da25aa58425e44e05"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0",
+      "copyrightText": "Copyright (c) 2026 Ugarit Project"
+    },
+    {
       "SPDXID": "SPDXRef-File-236e71ca2bff172a",
       "fileName": "include/ugarit/framework/pkcs11_min.h",
       "checksums": [
@@ -2494,6 +2506,11 @@
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-File-424656ab76764e9e"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-File-9bd8cb035cc21e8a"
     },
     {
       "spdxElementId": "SPDXRef-Package-Ugarit-Framwork",

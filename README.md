@@ -82,7 +82,7 @@ These parts know tables and columns, but no SQL. UgaritDB and other programs bui
 | `released_apis.hpp` | The list of what others may rely on, compared with the code and with the version before |
 | `use_log.hpp` | When each object was last read and changed, to find those that nobody uses |
 | `kafka.hpp`, `postgres_client.hpp`, `odbc.hpp` | Clients for other servers |
-| `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `options.hpp` | Messages when a number crosses a limit, and the settings and passwords of a program |
+| `alerts.hpp`, `config_file.hpp`, `secret_file.hpp`, `password_rules.hpp`, `options.hpp` | Messages when a number crosses a limit, the settings and passwords of a program, and how long a password must be |
 
 ## Bounded catalog maintenance
 

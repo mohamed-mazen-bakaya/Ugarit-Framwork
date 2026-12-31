@@ -1176,6 +1176,25 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/password_rules.hpp",
+      "name": "include/ugarit/framework/password_rules.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5f1e82d99c4ab5a56b67bee8e74e5a97969c21d0de3dce8da25aa58425e44e05"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/pkcs11_min.h",
       "name": "include/ugarit/framework/pkcs11_min.h",
       "version": "1.0.0",

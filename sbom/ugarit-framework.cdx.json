@@ -707,7 +707,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "25430f0836f85e82e74f4cd28c1ea3e81b0b58e15cff5bdde4bfb6a2a6dd0d20"
+          "content": "d9ce1fd66e2395d416512100ca0b22a53d98b03bc1c59e0cc7fa9161b2d4f137"
         }
       ],
       "licenses": [
@@ -758,13 +758,32 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:include/ugarit/framework/host_load.hpp",
+      "name": "include/ugarit/framework/host_load.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4c3d13f7b279ed335c1d7492777d22a2893b9eff7ff44114df0b9b2a277a8f12"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:include/ugarit/framework/http.hpp",
       "name": "include/ugarit/framework/http.hpp",
       "version": "1.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d8b48874b3954dd0151187069e53be89f7a73ea6d3947da82f5886f3809de136"
+          "content": "d230d845fffefab6d31e7f13081af503709e5f9e1f1f48626c1111af5304d6ce"
         }
       ],
       "licenses": [
@@ -1525,6 +1544,25 @@
         {
           "alg": "SHA-256",
           "content": "e26e6ae72fb6a1c8b5fe9230813acb11a40f873ea95dbfe8dceec928fd6bd888"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:include/ugarit/framework/status_page.hpp",
+      "name": "include/ugarit/framework/status_page.hpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "223356e9d7593315c87f002f18173eec237396aa4a3d20be41c0e221019585be"
         }
       ],
       "licenses": [
@@ -2474,7 +2512,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9126fc9df9dece62beae83892ca546c11e02fa5da38535a4210f3a2e37a70d3c"
+          "content": "4e383e4d8c8821221f2500989d7b537b0303300ad4907908f6fb48333fddc02d"
         }
       ],
       "licenses": [
@@ -2544,13 +2582,32 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:src/cpp/host_load.cpp",
+      "name": "src/cpp/host_load.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8b1cfb04b7cdee73f563f1cc8dc74c38ee8ab2907e0143b4caad4fb26c3fc2a1"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:src/cpp/http.cpp",
       "name": "src/cpp/http.cpp",
       "version": "1.0.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6c3f108e4da5558623ab96c2493d11f783dc0a93d95c062d6f55835a3c25f99a"
+          "content": "928e01fe81c5cf0ee901bd08e55c31786394518b56998df664e2073aa730cadd"
         }
       ],
       "licenses": [
@@ -3197,6 +3254,25 @@
         {
           "alg": "SHA-256",
           "content": "125e1adddfe9f5a1ceaba4f957a46b68d9b69e4b2bdb2060cde1365d8c973579"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:src/cpp/status_page.cpp",
+      "name": "src/cpp/status_page.cpp",
+      "version": "1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "75c49535adccbbe5909411647240e6359a3450e0ab3f0b9d7938ed3c781bcdad"
         }
       ],
       "licenses": [

@@ -126,6 +126,7 @@ std::string http_text(const Response &response, bool keep_alive) {
     if (response.status == 100) return out + "\r\n";
     out += "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
     if (!response.challenge.empty()) out += "WWW-Authenticate: " + response.challenge + "\r\n";
+    if (!response.policy.empty()) out += "Content-Security-Policy: " + response.policy + "\r\n";
     if (response.retry_after != 0U) out += "Retry-After: " + std::to_string(response.retry_after) + "\r\n";
     if (!keep_alive) out += "Connection: close\r\n";
     if (response.status != 204) {

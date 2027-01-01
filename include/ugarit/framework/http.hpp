@@ -38,6 +38,7 @@ struct Response {
     std::string type = "application/json";
     std::string challenge; // The header WWW-Authenticate
     unsigned retry_after = 0;
+    std::string policy{}; // The header Content-Security-Policy
 };
 
 [[nodiscard]] std::string http_text(const Response &response, bool keep_alive);

@@ -42,6 +42,8 @@ struct ServerConfig {
     ugarit_tls_client_auth_t client_certificates = UGARIT_TLS_CLIENT_AUTH_NONE;
     std::string client_ca_file;
     bool http = false; // HTTP/1.1 instead of frames
+    // A browser on this computer gets Service::page at the same port, with and without TLS. Others get nothing.
+    bool page_for_this_computer = false;
 };
 
 // What a client that has logged in keeps between its queries
@@ -82,6 +84,13 @@ public:
     [[nodiscard]] virtual http::Response refuse(int status, std::string_view message); // A request that is not valid
     [[nodiscard]] virtual bool any_transaction() const { return false; }
     virtual void clean() {} // Once in a second
+
+    // ---- The page for browsers, without a login. It must not wait for queries.
+    struct Activity {
+        std::chrono::seconds running{0};
+        std::size_t clients = 0, max_clients = 0; // That are logged in
+    };
+    [[nodiscard]] virtual http::Response page(const http::Request &, const Activity &) { return refuse(404, "There is no page"); }
 };
 
 class FrameServer {

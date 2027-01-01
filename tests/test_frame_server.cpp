@@ -8,8 +8,10 @@
 #include "ugarit/framework/bytes.hpp"
 #include "ugarit/framework/frame_client.hpp"
 #include "ugarit/framework/frame_server.hpp"
+#include "ugarit/framework/host_load.hpp"
 #include "ugarit/framework/network.hpp"
 #include "ugarit/framework/statement_limits.hpp"
+#include "ugarit/framework/status_page.hpp"
 #include "ugarit/framework/wire_frame.h"
 #include "ugarit/framework/wire_message.hpp"
 
@@ -135,6 +137,12 @@ struct Echo final : net::Service {
         out.response.type = "text/plain";
         out.response.body = request.method + " " + request.path + " " + request.body + " " + source;
         return out;
+    }
+    http::Response page(const http::Request &request, const Activity &activity) override {
+        http::StatusPage::State state;
+        state.running = activity.running;
+        state.clients = activity.clients;
+        return http::StatusPage{}.answer(request, state);
     }
     std::atomic<bool> open = true;
     AuthUserStore users;
@@ -311,6 +319,83 @@ void test_http() {
     CHECK(answer() == "HTTP/1.1 400 Bad Request|The request is not valid HTTP");
 }
 
+void test_host_load() {
+    HostWatch watch;
+    std::this_thread::sleep_for(50ms);
+    const auto load = watch.now(folder);
+    CHECK(load.disk_bytes != 0U && load.disk_free_bytes <= load.disk_bytes);
+#if defined(_WIN32) || defined(__linux__)
+    CHECK(load.cpu_percent && *load.cpu_percent <= 100U && load.memory_bytes != 0U && load.memory_free_bytes <= load.memory_bytes);
+#endif
+    CHECK(watch.now(folder + "/nothing").disk_bytes == 0U && folder_bytes(folder + "/nothing") == 0U);
+    CHECK(folder_bytes(folder) > std::filesystem::file_size(folder + "/server.crt"));
+}
+
+void test_page() {
+    for (const auto *host : {"127.0.0.1", "127.0.0.1:5433", "LocalHost:1", "[::1]:5433", "[::1]"}) CHECK(http::host_is_address(host));
+    for (const auto *host : {"", "db.example", "127.0.0.1.example:80", "localhost.example", "[::1].example", "[]", "[::1"}) CHECK(!http::host_is_address(host));
+    for (const auto &[bytes, text] : {std::pair<std::uint64_t, const char *>{0U, "0 KB"}, {1536U, "1.5 KB"}, {1024U * 1024U, "1 MB"}, {13'743'895'347U, "12.8 GB"}, {500'000'000U, "477 MB"}}) CHECK(http::readable_size(bytes) == text);
+    http::StatusPage page;
+    page.product = "A & <B>";
+    page.logo = "<svg id=\"logo\"/>";
+    page.links = {{"Home", "https://a.example/?b&c"}};
+    page.about_title = "<Parts>";
+    page.about = {{"One", "First & best", "v1"}};
+    http::Request request;
+    request.method = "GET";
+    request.path = "/";
+    CHECK(page.answer(request, {}).status == 403); // No host
+    request.headers["host"] = "127.0.0.1";
+    http::StatusPage::State state;
+    state.running = 90'061s;
+    state.clients = 3U;
+    state.values = {{"Size", "<1>"}};
+    state.parts = {{"Engine", "Running", http::StatusPage::Part::Level::good, "all & more"}, {"Copy", "Not \"set up\"", http::StatusPage::Part::Level::neutral}};
+    state.host = {{"Disk", "much", 250U}};
+    auto answer = page.answer(request, state);
+    const auto has = [&](std::string_view text) { return answer.body.find(text) != std::string::npos; };
+    CHECK(answer.status == 200 && !answer.policy.empty() && has("<svg id=\"logo\"/>") && has("A &amp; &lt;B&gt;") && !has("<B>") && has("1 day 1 h") && has(">Operational<"));
+    CHECK(has("&lt;1&gt;") && has("width:100%") && has("all &amp; more") && has("&lt;Parts&gt;") && has("First &amp; best"));
+    CHECK(has("<a href=\"https://a.example/?b&amp;c\" target=\"_blank\" rel=\"noopener noreferrer\">Home</a>"));
+    request.path = "/health?x";
+    answer = page.answer(request, state);
+    CHECK(answer.status == 200 && answer.body == "{\"status\":\"ok\",\"problem\":\"\",\"uptime_seconds\":90061,\"clients\":3,\"parts\":{\"Engine\":\"Running\",\"Copy\":\"Not \\\"set up\\\"\"}}");
+    state.problem = "Not well";
+    answer = page.answer(request, state);
+    CHECK(answer.status == 200 && has("\"degraded\"") && has("Not well"));
+    state.works = false;
+    answer = page.answer(request, state);
+    CHECK(answer.status == 503 && has("\"failed\""));
+    request.path = "/status";
+    answer = page.answer(request, state);
+    CHECK(answer.status == 200 && has(">Stopped<") && has("Not well"));
+
+    Echo echo;
+    net::FrameServer server;
+    auto config = server_config();
+    const auto ask_page = [&](bool tls, std::string_view text) {
+        net::Connection client("The test server", 10s);
+        CHECK(client.connect({"127.0.0.1", std::to_string(server.port()), "/"}).ok());
+        if (tls) CHECK(client.secure("127.0.0.1", folder + "/server.crt").ok());
+        std::string line;
+        return client.send(text).ok() && client.receive_line(line).ok() ? line : std::string("nothing");
+    };
+    const std::string get = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    CHECK(server.start(echo, config, "127.0.0.1", {}).ok());
+    CHECK(ask_page(false, get) == "nothing"); // Only who asks for the page has it.
+    server.stop();
+    config.page_for_this_computer = true;
+    CHECK(server.start(echo, config, "127.0.0.1", {}).ok());
+    const auto client = connected(client_options(server.port()));
+    for (int i = 0; i < 50; ++i) CHECK(ask_page(false, get) == "HTTP/1.1 200 OK");
+    CHECK(ask_page(false, "NONSENSE\r\n\r\n") == "HTTP/1.1 400 Bad Request");
+    CHECK(ask_page(false, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\n\r\n") == "HTTP/1.1 413 Content Too Large");
+    CHECK(ask_page(true, get) == "nothing"); // Without the name of HTTP in TLS it is a client that logs in.
+    CHECK(ask(*client, "hello") == "anna:hello" && ask(*connected(client_options(server.port())), "new") == "anna:new");
+    config.http = true;
+    CHECK(!net::FrameServer::valid(config));
+}
+
 void test_common_key() {
     net::Address address;
     CHECK(net::parse_address("[::1]:55/path", "1", address) && address.host == "::1" && address.port == "55" && address.path == "/path" && address.local());
@@ -353,6 +438,8 @@ int main() {
     test_logins();
     test_many_clients();
     test_http();
+    test_page();
+    test_host_load();
     test_common_key();
     std::filesystem::remove_all(folder);
     return EXIT_SUCCESS;

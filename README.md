@@ -59,6 +59,8 @@ The framework has what a database server needs and what has nothing to do with i
   `cluster::Places` divides the partitions of tables over them. `cluster::Layout` says which keys the rows of a partition have.
 - `net::FrameServer` is the server loop for frames or HTTP over TLS 1.3 with SCRAM. It asks its owner through `net::Service`.
   `net::FrameClient` is the other side. `net::Connection` and `net::Listener` are for connections between servers and to others, and `http::Reader` reads requests.
+  With `page_for_this_computer` a browser on the same computer gets `Service::page` at the port for frames. `http::StatusPage` makes one that
+  shows how the server does, and `HostWatch` measures the processors, memory and disk of the computer.
 - `Scheduler`, `StatementLimits`, `MemoryBudget` and `SpillSpace` share out threads, time, memory and encrypted temporary files.
 - Small helpers are in `bytes.hpp`, `text.hpp`, `exact_sum.hpp`, `checked_arithmetic.hpp`, `recursion_guard.hpp` and `scram.hpp`.
 

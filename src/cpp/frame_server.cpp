@@ -34,6 +34,7 @@ using namespace std::chrono_literals;
 constexpr std::uint16_t wire_version = UGARIT_WIRE_PROTOCOL_V1 << 8U;
 constexpr std::size_t packet_limit = 16U * 1024U * 1024U;
 constexpr std::size_t login_limit = 2048U;
+constexpr std::string_view browser_protocol = "http/1.1";
 
 Status error(ugarit_status_t code, const char *message) { return Status::Error(code, StatusDetail::NONE, message); }
 
@@ -57,21 +58,26 @@ bool wait_for_socket(NativeSocket socket, bool write, Clock::time_point deadline
     return false;
 }
 
-int select_protocol(SSL *, const unsigned char **selected, unsigned char *selected_size,
+// Connections that may see the page have app data.
+int select_protocol(SSL *tls, const unsigned char **selected, unsigned char *selected_size,
                           const unsigned char *offered, unsigned int size, void *arg) {
-    const auto protocol = *static_cast<const std::string_view *>(arg);
-    while (size != 0) {
-        const auto length = *offered++;
-        if (length == 0 || length >= size) break;
-        if (std::string_view(reinterpret_cast<const char *>(offered), length) == protocol) {
-            *selected = offered;
-            *selected_size = length;
-            return SSL_TLSEXT_ERR_OK;
+    const auto find = [&](std::string_view protocol) {
+        const auto *name = offered;
+        for (auto left = size; left != 0U;) {
+            const auto length = *name++;
+            if (length == 0 || length >= left) break;
+            if (std::string_view(reinterpret_cast<const char *>(name), length) == protocol) {
+                *selected = name;
+                *selected_size = length;
+                return true;
+            }
+            name += length;
+            left -= 1U + length;
         }
-        offered += length;
-        size -= 1U + length;
-    }
-    return SSL_TLSEXT_ERR_ALERT_FATAL;
+        return false;
+    };
+    if (find(*static_cast<const std::string_view *>(arg))) return SSL_TLSEXT_ERR_OK;
+    return SSL_get_app_data(tls) != nullptr && find(browser_protocol) ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 
 class TlsStream : public CancelRequest {
@@ -90,8 +96,21 @@ public:
         unsigned int size = 0;
         SSL_get0_alpn_selected(tls_, &selected, &size);
         if (selected == nullptr) return config_.http; // Clients of HTTP need not name it.
-        return std::string_view(reinterpret_cast<const char *>(selected), size) == protocol;
+        const std::string_view name(reinterpret_cast<const char *>(selected), size);
+        browser_ = name != protocol && name == browser_protocol && SSL_get_app_data(tls_) != nullptr;
+        return browser_ || name == protocol;
     }
+    bool browser() const { return browser_; } // That wants the page
+
+    // For the page. Takes what has come, at least one byte.
+    bool read_some(std::string &bytes) {
+        std::array<char, 4096> part{};
+        std::size_t count = 0;
+        if (!perform([&] { return SSL_read_ex(tls_, part.data(), part.size(), &count); }, deadline())) return false;
+        bytes.append(part.data(), count);
+        return true;
+    }
+    bool send_all(std::string_view text) { return write({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()}, deadline()); }
 
     void begin_authentication() { auth_deadline_ = Clock::now() + config_.auth_timeout; }
     void end_authentication() { auth_deadline_ = Clock::time_point::max(); }
@@ -334,6 +353,7 @@ private:
     Clock::time_point until_{}, write_until_{}; // Of the frame that comes, and of the answer
     Clock::time_point next_look_{};
     bool cancelled_ = false;
+    bool browser_ = false;
 };
 
 // One client. It logs in with a thread of its own. After that it belongs to a worker, to the
@@ -341,7 +361,7 @@ private:
 struct Connection {
     enum class Stage { login, waiting, session, finished };
 
-    Connection(Socket &&accepted, std::string address) : socket(std::move(accepted)), source(std::move(address)) {}
+    Connection(Socket &&accepted, std::string address, bool local) : socket(std::move(accepted)), source(std::move(address)), sees_page(local) {}
 
     // Wakes a thread that waits for the peer.
     void close() {
@@ -355,6 +375,7 @@ struct Connection {
 
     Socket socket;
     std::string source;
+    bool sees_page; // A browser at the other end would be on this computer.
     std::stop_source stop;
     Stage stage = Stage::login; // This and closing are guarded by the mutex of the server.
     bool closing = false;
@@ -511,12 +532,26 @@ private:
             char source[INET6_ADDRSTRLEN]{};
             if (!inet_ntop(peer.ss_family, address, source, sizeof(source))) continue;
             try {
-                admit(std::move(socket), source, stop);
+                const bool sees_page = config_.page_for_this_computer && from_this_computer(socket.get(), peer);
+                admit(std::move(socket), source, sees_page, stop);
             } catch (const std::bad_alloc &) {
                 // The connection closes if there is no memory or thread for it.
             } catch (const std::system_error &) {
             }
         }
+    }
+
+    // Its own address is at both ends, or the one of the loopback.
+    static bool from_this_computer(NativeSocket socket, const sockaddr_storage &peer) {
+        sockaddr_storage own{};
+        AddressLength length = sizeof(own);
+        if (getsockname(socket, reinterpret_cast<sockaddr *>(&own), &length) != 0 || own.ss_family != peer.ss_family) return false;
+        if (peer.ss_family == AF_INET) {
+            const auto &from = reinterpret_cast<const sockaddr_in &>(peer).sin_addr;
+            return ntohl(from.s_addr) >> 24U == 127U || from.s_addr == reinterpret_cast<const sockaddr_in &>(own).sin_addr.s_addr;
+        }
+        const auto &from = reinterpret_cast<const sockaddr_in6 &>(peer).sin6_addr;
+        return IN6_IS_ADDR_LOOPBACK(&from) || std::memcmp(&from, &reinterpret_cast<const sockaddr_in6 &>(own).sin6_addr, sizeof(from)) == 0;
     }
 
     void remove_finished() {
@@ -557,11 +592,11 @@ private:
         (void)changed.wait_for(lock, stop, 1s, [&] { return without_session() < config_.queued_connections; });
     }
 
-    void admit(Socket &&socket, const char *source, std::stop_token stop) {
+    void admit(Socket &&socket, const char *source, bool sees_page, std::stop_token stop) {
         std::unique_lock lock(mutex);
         make_room(lock, stop);
         if (stop.stop_requested() || without_session() >= config_.queued_connections) return;
-        auto &connection = connections.emplace_back(std::move(socket), source);
+        auto &connection = connections.emplace_back(std::move(socket), source, sees_page);
         try {
             connection.thread = std::jthread([this, &connection] {
                 bool entered = false;
@@ -675,14 +710,82 @@ private:
         return Status::Ok();
     }
 
+    // ---- The page for browsers ---------------------------------------------
+
+    // One request for each connection, which never counts as a login that failed
+    template <class Receive, class Send> void show_page(Receive &&receive, Send &&send_text) {
+        http::Reader reader;
+        http::Request request;
+        std::string bytes;
+        auto state = http::Reader::State::more;
+        const auto until = Clock::now() + config_.handshake_timeout;
+        while ((state = reader.read(bytes, 0U, request)) == http::Reader::State::more) {
+            if (Clock::now() >= until || !receive(bytes)) return;
+        }
+        http::Response response;
+        if (state == http::Reader::State::done) {
+            Service::Activity activity;
+            activity.running = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started);
+            activity.max_clients = config_.max_clients;
+            {
+                const std::lock_guard lock(mutex);
+                activity.clients = count(Connection::Stage::session);
+            }
+            response = service_.page(request, activity);
+        } else {
+            response = service_.refuse(state == http::Reader::State::too_large ? 413 : 400, "The request is not valid");
+        }
+        (void)send_text(http::http_text(response, false));
+    }
+
+    // Whether the client speaks HTTP without TLS. TLS never begins with a letter.
+    bool speaks_plain_http(const Connection &client) const {
+        char first = 0;
+        return wait_for_socket(client.socket.get(), false, Clock::now() + config_.handshake_timeout, client.stop.get_token()) &&
+               recv(client.socket.get(), &first, 1, MSG_PEEK) == 1 && first >= 'A' && first <= 'Z';
+    }
+
+    void show_plain_page(const Connection &client) {
+        const auto socket = client.socket.get();
+        const auto wait = [&](bool write) {
+            return wait_for_socket(socket, write, Clock::now() + config_.handshake_timeout, client.stop.get_token());
+        };
+        show_page(
+            [&](std::string &bytes) {
+                std::array<char, 4096> part{};
+                if (!wait(false)) return false;
+                const auto count = recv(socket, part.data(), static_cast<int>(part.size()), 0);
+                if (count > 0) bytes.append(part.data(), static_cast<std::size_t>(count));
+                return count > 0;
+            },
+            [&](std::string_view text) {
+                while (!text.empty()) {
+                    if (!wait(true)) return false;
+                    const auto count = send(socket, text.data(), static_cast<int>(text.size()), 0);
+                    if (count <= 0) return false;
+                    text.remove_prefix(static_cast<std::size_t>(count));
+                }
+                return true;
+            });
+    }
+
     // Logs the client in. After that it belongs to the other threads.
     bool enter(Connection &client) {
         const auto stop = client.stop.get_token();
+        if (client.sees_page && speaks_plain_http(client)) {
+            show_plain_page(client);
+            return false;
+        }
         client.tls.reset(SSL_new(tls.get()));
         if (!client.tls) return false;
+        if (client.sees_page) SSL_set_app_data(client.tls.get(), &client);
         client.stream = std::make_unique<TlsStream>(client.tls.get(), client.socket.get(), stop, config_);
         auto &stream = *client.stream;
         if (!stream.handshake(protocol_)) return false;
+        if (stream.browser()) {
+            show_page([&](std::string &bytes) { return stream.read_some(bytes); }, [&](std::string_view text) { return stream.send_all(text); });
+            return false;
+        }
 
         stream.begin_authentication();
         if (config_.http) { // Each request says who sends it.
@@ -1008,6 +1111,7 @@ private:
     Service &service_;
     ServerConfig config_;
     std::string_view protocol_;
+    const Clock::time_point started = Clock::now();
     TlsContext tls{nullptr, SSL_CTX_free};
     AuthRateLimiter limiter;
     AuthUserStore unknown_users;
@@ -1039,7 +1143,7 @@ bool FrameServer::valid(const ServerConfig &config) {
              config.auth_timeout < 1s || config.auth_timeout > 5min ||
              config.idle_timeout < 1s || config.idle_timeout > 24h ||
              config.protocol.empty() || config.protocol.size() > 255U ||
-             (config.http && (config.only_this_computer || config.shared_sessions != 0U)) ||
+             (config.http && (config.only_this_computer || config.shared_sessions != 0U || config.page_for_this_computer)) ||
              config.max_frame_payload_bytes < 16U || config.max_frame_payload_bytes > packet_limit);
 }
 

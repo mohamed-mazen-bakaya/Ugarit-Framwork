@@ -124,6 +124,8 @@ add_library(ugarit_framework STATIC
     src/cpp/spill_file.cpp
     src/cpp/network.cpp
     src/cpp/http.cpp
+    src/cpp/status_page.cpp
+    src/cpp/host_load.cpp
     src/cpp/tls_context.cpp
     src/cpp/wire_message.cpp
     src/cpp/frame_server.cpp
